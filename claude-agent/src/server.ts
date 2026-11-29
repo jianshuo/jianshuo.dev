@@ -38,6 +38,8 @@ const MAX_CONCURRENT_RUNS = Number(process.env.MAX_CONCURRENT_RUNS ?? 2);
 const MAX_CONCURRENT_BOOKS = Number(process.env.MAX_CONCURRENT_BOOKS ?? 2);
 // 请求体上限：种子最长 2 万字（CJK 约 60KB）；聊天消息给 1MB。
 const BOOK_BODY_LIMIT = 256 * 1024;
+// 种子上限：容得下「整本原书的 3 万字详细底稿」当种子（~10 万字节 UTF-8，仍远低于 BOOK_BODY_LIMIT）。
+const BOOK_SEED_MAX_CHARS = 60000;
 const CHAT_BODY_LIMIT = 1024 * 1024;
 const MAX_RESULT_CHARS = 8000;
 
@@ -546,7 +548,7 @@ async function giveUpInflight(rec: Inflight, why = `拉起 ${rec.attempts} 次�
 
 async function handleBook(req: IncomingMessage, res: ServerResponse, payload: any) {
   const json = { "Content-Type": "application/json" };
-  const seed = String(payload?.seed ?? "").trim().slice(0, 20000);
+  const seed = String(payload?.seed ?? "").trim().slice(0, BOOK_SEED_MAX_CHARS);
   if (!seed) {
     res.writeHead(400, json).end(JSON.stringify({ error: "empty seed" }));
     return;
