@@ -981,8 +981,16 @@ export async function handleUsageRoute(url, request, env) {
     const title = String(b.title || "").slice(0, 60);
     const body = String(b.body || "").slice(0, 200);
     if (!title) return J({ error: "empty" }, 400);
-    await sendPush(env, env.ADMIN_SCOPE, { title, body, link: String(b.link || "voicedrop://settings"), source: "ops" });
-    return J({ ok: true });
+    const link = String(b.link || "voicedrop://settings");
+    await sendPush(env, env.ADMIN_SCOPE, { title, body, link, source: "ops" });
+    // cc（2026-11-29，嘟嘟/小杰咖啡馆订单提醒同时推给 CZ）：管理员可把同一条抄送给最多 5 个账号。
+    // 只有管理员 token 能走到这里，所以不会变成「谁都能给任意人推」的口子。
+    const cc = [...new Set((Array.isArray(b.cc) ? b.cc : []).map((x) => {
+      const m = String(x).match(/^(?:users\/)?(anon-[0-9a-f]{8,64})\/?$/);
+      return m ? `users/${m[1]}/` : null;
+    }).filter((s) => s && s !== env.ADMIN_SCOPE))].slice(0, 5);
+    for (const s of cc) await sendPush(env, s, { title, body, link, source: "ops-cc" });
+    return J({ ok: true, cc: cc.length });
   }
 
   // 推送流水（2026-09-08）：后台 /voicedrop/admin/push.html 读这里，看全站每一条

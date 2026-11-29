@@ -107,4 +107,27 @@ describe("push/admin", () => {
     expect(sendPush).toHaveBeenCalledTimes(1);
     expect(sendPush.mock.calls[0][2].title).toBe("警报");
   });
+
+  it("cc：管理员可抄送给别的账号（去重、过滤非法 id 和自己、最多 5 个）", async () => {
+    sendPush.mockClear();
+    const { anonScopeFromToken } = await import("../../functions/lib/auth.js");
+    const tok = "anon_admin_token_abcdefghijklmnop";
+    const scope = await anonScopeFromToken(tok);
+    const cz = "anon-15a15a8f8fd17971f93556bdb75e400d";
+    const r = await callAdmin({ SESSION_SECRET: "", ADMIN_SCOPE: scope },
+      { token: tok, body: { title: "新订单", body: "内容", cc: [cz, `users/${cz}/`, "../evil", scope] } });
+    expect(r.status).toBe(200);
+    expect((await r.json()).cc).toBe(1);
+    expect(sendPush).toHaveBeenCalledTimes(2);
+    expect(sendPush.mock.calls[1][1]).toBe(`users/${cz}/`);
+    expect(sendPush.mock.calls[1][2].source).toBe("ops-cc");
+  });
+
+  it("cc：非管理员带 cc 也是 403，一条都不推", async () => {
+    sendPush.mockClear();
+    const r = await callAdmin({ SESSION_SECRET: "", ADMIN_SCOPE: "users/admin/" },
+      { token: "anon_somebody_token_abcdefghijklm", body: { title: "x", cc: ["anon-15a15a8f8fd17971f93556bdb75e400d"] } });
+    expect(r.status).toBe(403);
+    expect(sendPush).not.toHaveBeenCalled();
+  });
 });
