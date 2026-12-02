@@ -42,7 +42,7 @@ import { coreGetReport } from '../../lib/core-db.js';
 import {
   PUBLISHER, PUBLISHER_SCOPE, SHELF_CACHE_KEY, CATEGORY_ORDER,
   SHELF_REFRESH_MAX, SHELF_SWEEP_EVERY_MS, SHELF_SWEEP_BATCH, SHELF_BOOT_MAX,
-  shelfEntry, sortShelf, loadShelf, mutateShelf, patchShelf,
+  shelfEntry, sortShelf, loadShelf, mutateShelf, patchShelf, isOrderSlug,
 } from '../../lib/books-shelf.js';
 // 类目真源 = 各书 `_src/book.json` 的 category（写书 skill 规划大纲时自报；存量 209 本
 // 于 2026-09-15 批量回填）。此前代码里那张 59 本的手写映射表已删——不认的词当没写。
@@ -102,6 +102,18 @@ export async function onRequest({ request, env, params, waitUntil }) {
   // 下单在浏览器里发（页面 JS 调 lab 的 /api/video-book），爬虫抓 HTML 不跑 JS，不会把书架挨个点一遍；闸在 claude-agent/src/video-book.ts。
   const vw = /^([^/]+)\/video\/index\.html$/.exec(rel);
   if (!obj && vw && request.method === 'GET') return videoWaitingPage(vw[1]);
+  // 占位书（下单即上架）：没有任何页面，只有一份 _src/book.json。还在等着写 → 等待页；
+  // 真书已经出来（moved）→ 跳过去；订单没写成（cancelled）→ 说明一句。
+  const pw = /^([^/]+)\/index\.html$/.exec(rel);
+  if (!obj && pw && request.method === 'GET') {
+    let bj = null;
+    try { const o = await env.FILES.get(`${PUBLISHER}${pw[1]}/_src/book.json`); if (o) bj = JSON.parse(await o.text()); } catch {}
+    if (bj && typeof bj.moved === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bj.moved)) {
+      // 相对跳转：voicedrop.cn/books/<占位>/ 与 jianshuo.dev/voicedrop/books/<占位>/ 两处都成立
+      return new Response(null, { status: 302, headers: { Location: `../${bj.moved}/`, 'Cache-Control': 'no-store' } });
+    }
+    if (bj && (bj.pending === true || bj.cancelled === true)) return pendingPage(bj);
+  }
   if (!obj) return notFound();
 
   const ext = (rel.split('.').pop() || '').toLowerCase();
@@ -495,6 +507,27 @@ function videoHero(bj) {
 
 // 动画版等待页：打开即下单（只下一次，lab 那边去重），之后每 20 秒查一次进度；做好了自动刷新成动画版。
 // 下单/查询都在浏览器里发，lab.jianshuo.dev/api/video-book 带 CORS *。
+// 占位书的页面：下单后、真书出来前，书架上那本「等着写」的书点开就是它。
+// 每 20 秒重新请求自己：真书一出来服务端回 302，页面就自动到了真书（不用页面里写任何跳转逻辑）。
+function pendingPage(bj) {
+  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const gone = bj.cancelled === true;
+  const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(bj.title || '一本新书')} · ${gone ? '没写成' : '等着写'}</title><meta name="robots" content="noindex">
+${gone ? '' : '<meta http-equiv="refresh" content="20">'}
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#F6F1E7;color:#33302A;font:16px/1.7 "PingFang SC","Hiragino Sans GB","Noto Sans SC",system-ui,sans-serif}
+.card{max-width:420px;margin:24px 16px;padding:32px 28px;background:#fff;border:1px solid rgba(51,48,42,.12);border-radius:18px;text-align:center}
+h1{font-family:"Songti SC","Noto Serif SC",serif;font-size:22px;line-height:1.5;margin:0 0 6px}.sub{color:#A89E8E;font-size:13px}.st{margin:22px 0 8px;font-size:17px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#E0A33A;margin-right:8px;animation:p 1.4s infinite}@keyframes p{50%{opacity:.25}}
+a{color:#A89E8E;font-size:13px}</style></head><body><div class="card">
+<h1>${esc(bj.title || '一本新书')}</h1>${bj.author ? `<div class="sub">${esc(bj.author)}</div>` : ''}
+${gone
+  ? '<div class="st">这本书没有写成</div><p class="sub">订单已取消，算力已退回。可以回书架重新下单。</p>'
+  : '<div class="st"><span class="dot"></span>已下单，等着写</div><p class="sub">轮到它就开始写：先出目录，再一章一章上架。<br>这一页会自己刷新，书一出来就带你过去；也可以先关掉，写好了会通知。</p>'}
+<p><a href="../">← 回书架</a></p></div></body></html>`;
+  return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+}
+
 function videoWaitingPage(slug) {
   const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>动画版制作中</title><meta name="robots" content="noindex">
@@ -678,7 +711,7 @@ async function sweepShelf(env) {
     await mutateShelf(env, (d) => {
       const next = applyRefreshed(d, results, startedAt);
       const known = new Set(next.books.map((x) => x.slug));
-      for (const s of page.slugs) if (!known.has(s) && next.dirty[s] === undefined) next.dirty[s] = startedAt;
+      for (const s of page.slugs) if (!known.has(s) && !isOrderSlug(s) && next.dirty[s] === undefined) next.dirty[s] = startedAt;
       if (page.cursor) {
         next.discover = { cursor: page.cursor, seen, startedAt: prev.startedAt };
       } else {
@@ -764,6 +797,7 @@ async function collectBooks(env, viewerScope = '', waitUntil) {
     return { slug: b.slug, title: b.title, main, sub, c, c2, author: b.author, category: b.category,
              cover: b.cover, coverAt: b.coverAt, chapters: b.chapters, createdAt: b.createdAt,
              ...(b.hidden ? { hidden: true } : {}),
+             ...(b.pending ? { pending: true } : {}),
              ...(b.video ? { video: true } : {}),
              ...(mine ? { mine: true } : {}) };
   });
@@ -917,20 +951,22 @@ async function index(env, waitUntil, request) {
 
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const metaLine = (b) => {
-    const base = b.chapters > 0 ? `${b.chapters} 章` : (b.sub ? esc(b.sub) : '');
+    const base = b.pending ? '等着写' : b.chapters > 0 ? `${b.chapters} 章` : (b.sub ? esc(b.sub) : '');
     const tag = b.category ? `<span class="tag">${esc(b.category)}</span>` : '';
     return (base || tag) ? `${base}${base && tag ? ' ' : ''}${tag}` : '&nbsp;';
   };
 
   // 有动画版的书：封面正中一枚淡淡的半透明播放键（与 App 书架同款）。
   const playMark = '<i class="play"><svg viewBox="0 0 10 10"><path d="M1.5 .8 9.2 5 1.5 9.2z"/></svg></i>';
+  // 占位书（下单即上架、还没开写）：封面右上角一枚「等着写」。
+  const waitMark = '<i style="position:absolute;top:8px;right:8px;z-index:2;font:600 11px/1 system-ui,sans-serif;font-style:normal;color:#fff;background:rgba(0,0,0,.5);padding:5px 8px;border-radius:20px;letter-spacing:.04em">等着写</i>';
   const bookCell = (b) => {
     const href = `${rel}${encodeURI(b.slug)}/`;
     const face = b.cover
       ? `<img src="${href}cover.jpg?v=${b.coverAt}" alt="" loading="lazy">`
       : `<span class="cloth"><b>${esc(b.main)}</b><i></i>${b.sub ? `<small>${esc(b.sub)}</small>` : ''}</span>`;
     return `<a class="cell" href="${href}" title="${esc(b.title)}"${b.video ? ' data-video="1"' : ''} data-cat="${esc(b.category)}" data-slug="${esc(b.slug)}" data-author="${esc(b.author)}">` +
-      `<span class="cover" style="--c:${b.c};--c2:${b.c2}">${face}<i class="spine"></i><i class="edge"></i>${b.video ? playMark : ''}</span>` +
+      `<span class="cover" style="--c:${b.c};--c2:${b.c2}">${face}<i class="spine"></i><i class="edge"></i>${b.video ? playMark : ''}${b.pending ? waitMark : ''}</span>` +
       `<span class="cap"><b>${esc(b.main)}</b><small>${metaLine(b)}</small></span></a>`;
   };
   // 第一格固定是「写书」入口（App 里开 BookWritingSheet，网页上进 VoiceDrop 落地页）。

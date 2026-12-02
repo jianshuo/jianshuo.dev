@@ -51,6 +51,11 @@ export const bookJsonSlug = (key) => {
   const m = typeof key === 'string' && key.startsWith(PUBLISHER) ? /^([^/]+)\/_src\/book\.json$/.exec(key.slice(PUBLISHER.length)) : null;
   return m ? m[1] : '';
 };
+/// 占位书的 slug（下单即上架，见 claude-agent/src/pending-book.ts）：order-<任务号前 12 位十六进制>。
+/// 每个订单留下一个这样的文件夹（让位后只剩一行 moved 记录，供旧链接跳转）。占位书上架 / 撤下
+/// 都经 patchShelf 直接改清单，不需要巡检去「发现」——否则订单越多，每轮巡检白读的越多。
+export const isOrderSlug = (slug) => /^order-[0-9a-f]{6,}$/.test(String(slug || ''));
+
 /// `books/<slug>/index.html` 这个 key → slug（老书的目录要从目录页里抠）；别的 → ''。
 export const bookIndexSlug = (key) => {
   const m = typeof key === 'string' && key.startsWith(PUBLISHER) ? /^([^/]+)\/index\.html$/.exec(key.slice(PUBLISHER.length)) : null;
@@ -77,6 +82,8 @@ export function shelfEntry(slug, b, author = '', legacy = null) {
            video: !!(b.video && b.video.url),
            chapters: list ? list.length : (Number(b.chaptersCount) || 0),
            createdAt: Number(b.createdAt) || 0, subtitle, intro, toc,
+           // 占位书（下单即上架，见 claude-agent/src/pending-book.ts）：还没开写，书架标「等着写」。
+           ...(b.pending === true ? { pending: true } : {}),
            ...(list ? {} : { legacy: true }) };   // legacy：目录来自目录页，index.html 重传时要重核
 }
 export const sortShelf = (books) =>

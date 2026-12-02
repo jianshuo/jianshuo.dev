@@ -28,6 +28,8 @@ import {
   type ThreadEntry, type BookMeta,
 } from "./bookmeta.js";
 
+import { placePendingBook, retirePendingBook, pendingSlug as pendingSlugOf } from "./pending-book.js";
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -534,6 +536,8 @@ async function giveUpInflight(rec: Inflight, why = `拉起 ${rec.attempts} 次�
       const slug = rec.slug || (await findBookByJobId(rec.jobId))?.book.slug || "";
       if (slug) await patchThreadEntry(slug, rec.startedAt, { status: "failed", error: why }).catch(() => {});
       await refundBook(rec.auth, { ref: rec.jobId });
+      // 书架上那本「等着写」的占位书：真书已经出来就让位给它，否则撤下。
+      await retirePendingBook(rec.jobId, slug ? { moved: slug } : { cancelled: true });
       await notifyAdmin("写书任务放弃", `${rec.seed.slice(0, 40)} · ${why}` + (slug ? ` · ${slug}` : ""));
     } else {
       await patchThreadEntry(rec.slug, rec.entryTs, { status: "failed", error: why }).catch(() => {});
@@ -580,10 +584,14 @@ async function handleBook(req: IncomingMessage, res: ServerResponse, payload: an
     res.writeHead(503, json).end(JSON.stringify({ error: "launch failed" }));
     return;
   }
+  // 收单即上架：书架上立刻出现一本「等着写」的占位书（真书目录页一发布就让位，见 pending-book.ts）。
+  // 在回 202 之前放好——App 收到受理就刷新书架，这时占位书已经在了。传不上去不影响收单。
+  await placePendingBook(rec);
   const queued = !pump.launched.has(rec.jobId);
   res.writeHead(202, json).end(JSON.stringify({
     ok: true, queued, ...(queued ? { queue_position: pump.queued } : {}),
     charged_suanli: charge.body.charged_suanli, suanli: charge.body.suanli,
+    pending_slug: pendingSlugOf(rec.jobId),
   }));
 }
 

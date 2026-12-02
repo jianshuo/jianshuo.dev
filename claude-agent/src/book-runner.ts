@@ -14,6 +14,7 @@ import { INFLIGHT_DIR } from "./env.js";
 import { removeInflight, writeInflight, type Inflight, type InflightCreate, type InflightRevise } from "./inflight.js";
 import { BOOK_PREAMBLE, resumeAfterRestartHint, runBookEngine } from "./book-engine.js";
 import { bookGap, continueHint, firstChapterReady, isHardGap } from "./book-complete.js";
+import { retirePendingBook } from "./pending-book.js";
 import {
   findBookByJobId, notifyAdmin, notifyBookDone, notifyBookFirstChapter, patchThreadEntry, readBookMetaRetry, refundBook,
   registerBookPost, writeBookMeta, writeUnmatched, type ThreadEntry,
@@ -109,6 +110,23 @@ async function runCreate(rec: InflightCreate): Promise<void> {
   }, 15000);
   firstWatch?.unref?.();
 
+  // 占位书让位（2026-12-02）：收单时书架上放了一本「等着写」的占位书（pending-book.ts）。
+  // 真书的目录页一发布（build.mjs index 给 book.json 盖上 createdAt = 真书上了书架），就把占位书
+  // 改成 moved——它从书架消失，地址 302 到真书。必须等 createdAt：只看到 book.json 就让位的话，
+  // 中间有几秒书架上两本都没有，跳过去还是 404。
+  const placeWatch = setInterval(async () => {
+    try {
+      if (finished) return;
+      const hit = await findBookByJobId(jobId);
+      if (!hit?.book?.createdAt || finished) return;
+      clearInterval(placeWatch);
+      await retirePendingBook(jobId, { moved: String(hit.book.slug) });
+    } catch {
+      /* 下一轮再试 */
+    }
+  }, 10000);
+  placeWatch.unref?.();
+
   let ok = false;
   let reply = "";
   const label = `写书 · ${seed.replace(/\s+/g, " ").trim().slice(0, 40)}`;
@@ -144,6 +162,7 @@ async function runCreate(rec: InflightCreate): Promise<void> {
     finished = true;
     clearInterval(reg);
     clearInterval(firstWatch);
+    clearInterval(placeWatch);
     // 引擎一返回就销档：后面的收尾都是幂等的快 HTTP 调用；登记留着反而会在收尾
     // 中途被杀时把一本已退款/已发布的书再跑一遍。
     await removeInflight(INFLIGHT_DIR, rec);
@@ -158,6 +177,7 @@ async function runCreate(rec: InflightCreate): Promise<void> {
     finished = true;
     clearInterval(reg);
     clearInterval(firstWatch);
+    clearInterval(placeWatch);
     await removeInflight(INFLIGHT_DIR, rec);
     console.error("[book] job failed", e);
     // 引擎抛异常（超时/崩溃）同样扣了钱没产出，退款；ref=jobId 幂等，与上面正常
@@ -167,6 +187,10 @@ async function runCreate(rec: InflightCreate): Promise<void> {
   // 收尾登记：早登记过就补 status/reply；没有就整条落档。找不到 slug 落
   // _unmatched 便于人工对号——绝不让一本已扣费的书没有主人记录。
   const slug = earlySlug || (await findBookByJobId(jobId))?.book.slug || "";
+  // 占位书收尾（兜底，可重复）：真书上过书架（有 createdAt）→ 让位给它——写成了自不必说，
+  // 写到一半失败的书也留在书架上（老行为），占位书同样该让开；真书根本没出来 → 撤下。
+  const onShelf = slug ? !!(await findBookByJobId(jobId))?.book?.createdAt : false;
+  await retirePendingBook(jobId, onShelf ? { moved: slug } : { cancelled: true });
   const patch: Partial<ThreadEntry> = {
     ...(sessionId ? { sessionId } : {}),
     status: ok ? "done" : "failed",
