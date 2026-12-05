@@ -25,7 +25,8 @@ rsync -az --delete \
   "$VPS:$REMOTE/"
 
 echo "▸ sync skills → $VPS:$REMOTE/.claude/skills"
-rsync -az --delete skills/ "$VPS:$REMOTE/.claude/skills/"
+# private-* 是只放在 VPS 上的私有 skill（不进这个公开仓库），--delete 时保护它们不被删。
+rsync -az --delete --filter='P private-*/' skills/ "$VPS:$REMOTE/.claude/skills/"
 ssh "$VPS" "chown -R claude-agent:claude-agent $REMOTE/.claude/skills"
 
 # 在跑的书：claude-agent 用户管理器下 book-* / revise-* 单元。
