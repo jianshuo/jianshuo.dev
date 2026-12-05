@@ -807,8 +807,11 @@ async function handleRequest(context) {
   // caches it once, then joins scope + a relative photo key to build the full R2 key
   // and load its OWN photos from the same public /photo/<key> endpoint the community +
   // share pages use — one photo logic everywhere. (Admin scope is "".)
+  // verified（2026-12-05）：这个身份实名登录过吗——Apple / 微信 session，或绑过实名的匿名 scope
+  // （与社区写门槛同一条规则，见 hasVerifiedBinding）。视频书下单拿它当「登录用户」的唯一口径。
   if (request.method === 'GET' && action === 'whoami') {
-    return json({ scope });
+    const verified = scope !== '' && !readonly && (apple || wechat || (await hasVerifiedBinding(env, scope)));
+    return json({ scope, verified });
   }
 
   // Third-party Official Account connection state. The authoritative per-user

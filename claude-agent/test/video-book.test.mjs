@@ -2,7 +2,38 @@
 // 钉的是「什么情况下会真的开一台机器」：已发布、在做、排队、失败冷却中都不能再下单；只查（/status）永不下单。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decideVideo, videoUnit, videoUrl, SLUG_RE, publicEvents, queueSnapshot } from "../dist/video-book.js";
+import { decideVideo, videoUnit, videoUrl, SLUG_RE, publicEvents, queueSnapshot, isVerifiedUser, gateAnonymous } from "../dist/video-book.js";
+
+test("下单要登录：只有 whoami 答 verified:true 的 bearer 才算", async () => {
+  const seen = [];
+  const api = (body, ok = true) => async (url, init) => { seen.push([url, init.headers.Authorization]); return { ok, json: async () => body }; };
+  assert.equal(await isVerifiedUser("Bearer good", api({ scope: "users/a/", verified: true })), true);
+  assert.match(seen[0][0], /\/whoami$/);
+  assert.equal(seen[0][1], "Bearer good");
+  assert.equal(await isVerifiedUser("Bearer anon_xxxxxxxxxxxxxxxxxxxx", api({ scope: "users/anon-1/", verified: false })), false);   // 裸匿名身份：谁都能编一个
+  assert.equal(await isVerifiedUser("Bearer old", api({ scope: "users/a/" })), false);            // 老接口不带 verified：不放行
+  assert.equal(await isVerifiedUser("Bearer bad", api({ error: "unauthorized" }, false)), false);
+  assert.equal(await isVerifiedUser("Bearer x", async () => { throw new Error("down"); }), false); // 问不到：不放行
+  const before = seen.length;
+  assert.equal(await isVerifiedUser(undefined, api({ verified: true })), false);                   // 爬虫：什么都不带
+  assert.equal(await isVerifiedUser("", api({ verified: true })), false);
+  assert.equal(await isVerifiedUser("Basic abc", api({ verified: true })), false);
+  assert.equal(seen.length, before, "没带 bearer 的不该去问");
+});
+
+test("没登录的人下单：现状照答，只有本来会开工的改答 login_required", () => {
+  const facts = { published: false, running: false, queued: null, state: null, now: 10, trigger: false };
+  const d = gateAnonymous(decideVideo("x", facts));
+  assert.equal(d.kind, "answer");
+  assert.equal(d.status, 401);
+  assert.equal(d.body.state, "login_required");
+  // 永远不会变成入队
+  for (const f of [facts, { ...facts, published: true }, { ...facts, running: true }, { ...facts, queued: 2 }]) {
+    assert.equal(gateAnonymous(decideVideo("x", f)).kind, "answer");
+  }
+  assert.equal(gateAnonymous(decideVideo("x", { ...facts, published: true })).body.state, "done");
+  assert.equal(gateAnonymous(decideVideo("x", { ...facts, queued: 2 })).body.state, "queued");
+});
 
 test("对外日志：只留时间和文字，路径、IP 被滤掉，非法条目丢弃", () => {
   const ev = publicEvents([

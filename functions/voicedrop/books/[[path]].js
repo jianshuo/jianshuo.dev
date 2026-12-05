@@ -98,8 +98,10 @@ export async function onRequest({ request, env, params, waitUntil }) {
     rel = rel.replace(/\/$/, '') + '/index.html';
     obj = await fetchKey(PUBLISHER + rel);
   }
-  // 动画版（<slug>/video/）还没做：回一张等待页。像听书——第一次有人打开就开做，做完永久缓存在 R2 books/<slug>/video/。
-  // 下单在浏览器里发（页面 JS 调 lab 的 /api/video-book），爬虫抓 HTML 不跑 JS，不会把书架挨个点一遍；闸在 claude-agent/src/video-book.ts。
+  // 动画版（<slug>/video/）还没做：回一张等待页。登录用户第一次打开就开做，做完永久缓存在 R2 books/<slug>/video/。
+  // 只有登录用户能下单（2026-12-05）：网页自己不下单（没有登录身份，爬虫会跑 JS 也触发不了），只查进度；
+  // 在 VoiceDrop App 里，页面把下单交给原生（window.webkit.messageHandlers.vdVideoOrder），由 App 带登录身份去下。
+  // 服务端的闸在 claude-agent/src/video-book.ts。
   const vw = /^([^/]+)\/video\/index\.html$/.exec(rel);
   if (!obj && vw && request.method === 'GET') return videoWaitingPage(vw[1]);
   // 占位书（下单即上架）：没有任何页面，只有一份 _src/book.json。还在等着写 → 等待页；
@@ -142,7 +144,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
     let html = await obj.text();
     const pill = 'font-size:13px;color:#A89E8E;text-decoration:none;border:1px solid rgba(51,48,42,.18);border-radius:20px;padding:8px 18px;display:inline-block;margin:6px';
     const pdfLink = `<div style="text-align:center;margin:26px 0 40px"><a href="https://jianshuo.dev/agent/books/pdf/${encodeURIComponent(bi[1])}" style="${pill}">⬇ 下载 PDF 版（首次点击需生成约一分钟）</a>`
-      + `<a href="video/" style="${pill}">▶ 看动画版（首次打开开始制作）</a></div>`;
+      + `<a href="video/" style="${pill}">▶ 看动画版（没做过的，登录用户在 App 里打开开始制作）</a></div>`;
     html = html.includes('</body>') ? html.replace('</body>', pdfLink + '</body>') : html + pdfLink;
     // 有动画版（book.json 的 video 标志）：首屏是视频，往下滑才是目录
     let bj = null;
@@ -505,8 +507,8 @@ function videoHero(bj) {
 })();</script>`;
 }
 
-// 动画版等待页：打开即下单（只下一次，lab 那边去重），之后每 20 秒查一次进度；做好了自动刷新成动画版。
-// 下单/查询都在浏览器里发，lab.jianshuo.dev/api/video-book 带 CORS *。
+// 动画版等待页：每 20 秒查一次进度，做好了自动刷新成动画版。查询在浏览器里发（lab.jianshuo.dev/api/video-book/status，CORS *）。
+// 下单只有登录用户能下：在 App 里交给原生桥 vdVideoOrder（App 带登录身份去下，令牌不进页面）；浏览器里不下单。
 // 占位书的页面：下单后、真书出来前，书架上那本「等着写」的书点开就是它。
 // 每 20 秒重新请求自己：真书一出来服务端回 302，页面就自动到了真书（不用页面里写任何跳转逻辑）。
 function pendingPage(bj) {
@@ -539,8 +541,8 @@ a{color:#A89E8E;font-size:13px}
 details{margin:18px 0 4px;text-align:left}summary{cursor:pointer;color:#A89E8E;font-size:13px;text-align:center;list-style:none}summary::-webkit-details-marker{display:none}
 details[open] summary{margin-bottom:10px}ol{margin:0;padding:12px 14px;list-style:none;background:#FAF7F0;border-radius:12px;max-height:46vh;overflow:auto;font-size:13px;color:#6B6357}
 li{display:flex;gap:10px;padding:3px 0}li time{flex:none;color:#A89E8E;font-variant-numeric:tabular-nums}li:last-child{color:#33302A;font-weight:600}</style></head><body><div class="card">
-<h1>这本书的动画版还没有做</h1><div class="sub">第一次有人打开就开始制作，做好后所有人都能直接看</div>
-<div class="st" id="st"><span class="dot"></span>正在下单…</div><div class="step" id="step"></div>
+<h1>这本书的动画版还没有做</h1><div class="sub">登录用户第一次打开就开始制作，做好后所有人都能直接看</div>
+<div class="st" id="st"><span class="dot"></span>正在查询…</div><div class="step" id="step"></div>
 <p class="sub">整本书要做几个小时，可以先关掉页面，晚点再来</p>
 <details id="logbox" hidden><summary id="logsum">查看制作日志</summary><ol id="log"></ol></details>
 <a id="back" href="../">← 回到书的目录</a></div>
@@ -552,8 +554,10 @@ const NAME={booting:'开机中',setup:'准备制作环境',making:'正在制作'
 function show(d){
   if(d.state==='done'){location.reload();return}
   const busy=d.state in NAME;
-  st.innerHTML=(busy?'<span class="dot"></span>':'')+({failed:'这次没做成',not_ready:'暂时还做不了',busy:'排队的书太多了',none:'还没开始'}[d.state]||NAME[d.state]||d.state);
+  st.innerHTML=(busy?'<span class="dot"></span>':'')+({failed:'这次没做成',not_ready:'暂时还做不了',busy:'排队的书太多了',none:'还没开始',login_required:'登录后才能开始制作'}[d.state]||NAME[d.state]||d.state);
   step.textContent=d.state==='queued'?'前面还有 '+(d.position-1)+' 本'
+    :d.state==='login_required'?'在 VoiceDrop 里登录后，再打开这一页'
+    :d.state==='none'?'在 VoiceDrop App 里登录后打开这本书，就会开始制作'
     :d.state==='failed'?(d.step||'')+(d.retryAfter?' · '+new Date(d.retryAfter).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})+' 后可以再试':'')
     :d.error?d.error:[d.step,d.startedAt?'已做 '+ago(d.startedAt):''].filter(Boolean).join(' · ');
   // 制作日志：默认收起，展开看每一步（只有时间和一句话，接口已滤掉路径等内部信息）
@@ -565,8 +569,11 @@ function show(d){
 }
 document.getElementById('logbox').addEventListener('toggle',e=>{const b=e.target,s=document.getElementById('logsum');s.textContent=s.textContent.replace(/^(查看|收起)/,b.open?'收起':'查看');if(b.open){const o=document.getElementById('log');o.scrollTop=o.scrollHeight}});
 const get=u=>fetch(u,{cache:'no-store'}).then(r=>r.json()).then(show).catch(()=>{st.textContent='连不上制作服务器，稍后刷新试试'});
-get(API+'?slug='+slug);   // 下单（已在做/排队/做完的不会重复下单）
-setInterval(()=>get(API+'/status?slug='+slug),20000);
+const poll=()=>get(API+'/status?slug='+slug);
+// 下单：只在 App 里，交给原生（带登录身份；已在做/排队/做完的不会重复下单）。浏览器、爬虫到这里只查不下。
+const bridge=window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.vdVideoOrder;
+if(bridge)bridge.postMessage({slug:slug}).then(d=>{if(d&&d.state)show(d);else poll()}).catch(poll);else poll();
+setInterval(poll,20000);
 </script></body></html>`;
   return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
 }

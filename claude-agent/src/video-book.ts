@@ -1,13 +1,18 @@
 // src/video-book.ts — 视频书（书架「动画版」，2026-10-25）。
 //
-// 像听书一样：任何人第一次打开 voicedrop.cn/books/<slug>/video/，书架那边就来这里下单；
-// 做完的成品永久放在 R2 books/<slug>/video/，之后直接回源，不再做第二次。不登录、不扣费。
+// 登录用户第一次打开 voicedrop.cn/books/<slug>/video/，就来这里下单；
+// 做完的成品永久放在 R2 books/<slug>/video/，之后直接回源，不再做第二次。不扣费。
+//
+// **只有登录用户能下单（2026-12-05，用户定）**：下单请求必须带 VoiceDrop 用户 bearer，拿它去问
+// files API 的 whoami，verified 为真（Apple / 微信登录，或绑过实名的匿名身份）才收单。
+// 此前是「页面脚本一打开就下单」，会跑脚本的爬虫把书架逐本点一遍就能把队列占满。
+// 现在网页不再下单（它没有登录身份），只有 App 用登录身份下；查进度（/status）照旧谁都能看。
 //
 // 做法：每单交给 claude-agent 用户管理器的瞬态单元 video-<slug> 跑 wjs-voicedrop-creating-motion-book 的
 // cloud/run_book.sh——在 VPS 本机的做书账号 mb 里（2026-11-10 起，不再开 Vultr 机器）无人值守 Claude Code 做完 HTML、发布到书架。
 // 单元和 web 进程不同 cgroup，发版重启不影响正在做的书。进度在 $MB_ROOT/books/<slug>/state.json（run_book.sh 写）。
 //
-// 任何人都能触发，所以有三道闸（环境变量可调）：
+// 登录之外还有三道闸（环境变量可调）：
 //   · 只做写完的书，一本只做一次（已发布直接答 done；在做/排队不重复下单；失败 6 小时内不重试）
 //   · 全局同时只做 VIDEO_MAX_CONCURRENT 本（缺省 1，做书账号只有一个，run_book.sh 另有 worker.lock 兜底）——Claude 额度和写书引擎共用
 //   · 每 24 小时最多开工 VIDEO_MAX_PER_DAY 本（缺省 2），排队上限 VIDEO_MAX_QUEUE（缺省 20）
@@ -36,6 +41,7 @@ const FAIL_COOLDOWN_MS = 6 * 3600 * 1000;
 const CANCEL_DIR = join(MB_ROOT, "cancelled");
 const CANCEL_MS = Number(process.env.VIDEO_CANCEL_DAYS ?? 7) * 24 * 3600 * 1000;
 const SHELF = "https://jianshuo.dev/voicedrop/books";
+const FILES_API = process.env.FILES_API ?? "https://jianshuo.dev/files/api";
 const PUBLIC = "https://voicedrop.cn/books";
 const SYSTEMD_RUN = process.env.SYSTEMD_RUN_BIN ?? "systemd-run";
 const SYSTEMCTL = process.env.SYSTEMCTL_BIN ?? "systemctl";
@@ -50,6 +56,22 @@ export type VideoFacts = {
 export type VideoDecision =
   | { kind: "answer"; status: number; body: Record<string, unknown> }
   | { kind: "enqueue" };
+
+/** 下单的人登录过吗。问 files API（同一条实名规则，不在这里另写一套）；问不到按没登录算。 */
+export async function isVerifiedUser(auth: string | undefined, fetcher: typeof fetch = fetch): Promise<boolean> {
+  if (!auth || !/^Bearer \S+/.test(auth)) return false;
+  try {
+    const r = await fetcher(`${FILES_API}/whoami`, { headers: { Authorization: auth }, signal: AbortSignal.timeout(15000) });
+    if (!r.ok) return false;
+    return ((await r.json()) as { verified?: unknown })?.verified === true;
+  } catch { return false; }
+}
+
+/** 没登录的人来下单：能答的照答（做完了 / 在做 / 排队 / 失败），只有「本来会开工」的那一种改答 login_required。 */
+export function gateAnonymous(d: VideoDecision): VideoDecision {
+  const none = d.kind === "answer" && d.body.state === "none";
+  return none ? { kind: "answer", status: 401, body: { state: "login_required", error: "登录后才能开始制作" } } : d;
+}
 
 export const videoUrl = (slug: string) => `${PUBLIC}/${slug}/video/`;
 export const videoUnit = (slug: string) => `video-${slug}`;
@@ -209,7 +231,10 @@ export async function handleVideoBook(req: IncomingMessage, res: ServerResponse,
   if (!SLUG_RE.test(slug)) return send(400, { error: "bad slug" });
   const [pub, active, queue, state, cancelledAt] = await Promise.all([published(slug), activeVideoUnits(), queueList(), readState(slug), readCancelled(slug)]);
   const pos = queue.findIndex((q) => q.slug === slug);
-  const d = decideVideo(slug, { published: pub, running: active.has(videoUnit(slug)), queued: pos >= 0 ? pos + 1 : null, state, trigger, now: Date.now(), cancelledAt });
+  // 下单要登录：没登录的当成只查（trigger:false），本来会开工的那种答 401 login_required。
+  const allowed = trigger && (await isVerifiedUser(req.headers.authorization));
+  const facts = { published: pub, running: active.has(videoUnit(slug)), queued: pos >= 0 ? pos + 1 : null, state, now: Date.now(), cancelledAt };
+  const d = trigger && !allowed ? gateAnonymous(decideVideo(slug, { ...facts, trigger: false })) : decideVideo(slug, { ...facts, trigger: allowed });
   if (d.kind === "answer") {
     // 在做、失败的单带上制作日志（等待页「查看制作日志」展开看）；已完成/没开始的不带
     if (!["done", "none"].includes(String(d.body.state))) d.body.events = await readEvents(slug);

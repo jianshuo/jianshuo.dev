@@ -1085,7 +1085,8 @@ const server = createServer((req, res) => {
       .catch((err) => failJson(res, err));
     return;
   }
-  // 视频书（书架「动画版」）：匿名可达（Caddy 豁免），不收请求体，只看 ?slug=。/status 只查不触发。见 src/video-book.ts。
+  // 视频书（书架「动画版」）：Caddy 豁免 basic_auth，不收请求体，只看 ?slug=。/status 只查不触发、谁都能看；
+  // 下单要带登录用户的 bearer（2026-12-05），没登录的只会得到现状或 login_required。见 src/video-book.ts。
   const vm = req.url?.match(/^\/api\/video-book(\/status)?\?(.*)$/);
   if (vm && (req.method === "GET" || req.method === "POST")) {
     handleVideoBook(req, res, new URLSearchParams(vm[2]).get("slug") ?? "", !vm[1]).catch((err) => {
