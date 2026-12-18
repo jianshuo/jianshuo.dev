@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="美股收益率对比：选股票，看可缩放的累计收益曲线，缩放后自动以可视区间起点为 0% 重算。">
+<title>美股收益率图表</title>
+<style>
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  :root{--bg:#f7f8fa;--card:#fff;--ink:#1d2330;--soft:#6b7385;--line:#e6e8ee;--accent:#2f6fde;--up:#16a34a;--down:#dc2626}
+  body{background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1200px;margin:0 auto;padding:28px 16px 60px}
+  h1{font-size:1.5rem;font-weight:700;letter-spacing:-.01em}
+  .sub{color:var(--soft);font-size:.9rem;margin-top:6px;line-height:1.5}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:16px}
+  .lbl{font-size:.78rem;color:var(--soft);font-weight:600;margin-bottom:8px}
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 12px;font-size:.86rem;cursor:pointer;display:flex;align-items:center;gap:6px;user-select:none;transition:all .15s;color:var(--ink)}
+  .chip:hover{border-color:#c5cad6}
+  .chip b{font-weight:700}
+  .chip span{color:var(--soft);font-size:.78rem}
+  .chip.on{border-color:var(--c);background:color-mix(in srgb,var(--c) 10%,#fff)}
+  .chip.on b{color:var(--c)}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--c);display:none}
+  .chip.on .dot{display:inline-block}
+  .bar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:center}
+  .seg{display:inline-flex;max-width:100%;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+  .seg button{border:0;background:#fff;padding:6px 11px;font-size:.82rem;cursor:pointer;color:var(--soft);font-weight:600;border-right:1px solid var(--line)}
+  .seg button:last-child{border-right:0}
+  .seg button.on{background:var(--accent);color:#fff}
+  #chart{width:100%;height:520px}
+  .win{font-size:.82rem;color:var(--soft);font-variant-numeric:tabular-nums}
+  table{width:100%;border-collapse:collapse;font-size:.88rem;font-variant-numeric:tabular-nums}
+  th,td{padding:9px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+  th{color:var(--soft);font-weight:600;font-size:.78rem}
+  th:first-child,td:first-child{text-align:left}
+  tr:last-child td{border-bottom:0}
+  .pos{color:var(--up)} .neg{color:var(--down)}
+  .tw{overflow-x:auto}
+  .foot{color:var(--soft);font-size:.78rem;margin-top:14px;line-height:1.6}
+  .hint{font-size:.78rem;color:var(--soft)}
+  html,body{overflow-x:hidden}
+  .panel{min-width:0}
+  @media(max-width:600px){#chart{height:400px}h1{font-size:1.25rem}.seg button{padding:6px 8px;font-size:.78rem}.panel{padding:12px}.chip{padding:5px 10px}.chip span{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>美股收益率图表</h1>
+  <p class="sub">点选股票（可多选对比）。滚轮或双指缩放、拖动平移、拖底部滑块选区间——<b>收益率始终从可视区间的第一天算起</b>，表格同步给出该区间的收益、年化、最大回撤和波动率。</p>
+
+  <div class="panel">
+    <div class="lbl">股票（点击切换，最多 8 只）</div>
+    <div class="chips" id="chips"></div>
+  </div>
+
+  <div class="panel">
+    <div class="bar">
+      <div class="seg" id="ranges"></div>
+      <div class="seg" id="scale">
+        <button data-v="lin" class="on">线性</button><button data-v="log">对数</button>
+      </div>
+    </div>
+    <div id="chart"></div>
+    <div class="bar"><span class="win" id="win"></span><span class="hint">滚轮缩放 · 拖动平移 · 双击回到全部</span></div>
+  </div>
+
+  <div class="panel tw">
+    <table>
+      <thead><tr><th>股票</th><th>区间收益</th><th>年化</th><th>最大回撤</th><th>年化波动</th><th>起始价</th><th>结束价</th></tr></thead>
+      <tbody id="stats"></tbody>
+    </table>
+  </div>
+
+  <p class="foot">数据：Yahoo Finance 分红+拆股复权日收盘价（即含分红再投资的总回报），2005-01-03 起，截至 <span id="asof"></span>。上市晚于区间起点的股票从上市首日起算。仅供参考，不构成投资建议。</p>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.5.1/echarts.min.js"></script>
+<script src="data.js"></script>
+<script>
+const COLORS=['#2f6fde','#e8590c','#0f9d58','#c2185b','#7b1fa2','#00838f','#b08800','#5d4037'];
+const DAY=86400000;
+// decode: d = delta-encoded days since epoch
+const S={};
+for(const [sym,o] of Object.entries(window.STOCKS)){
+  let acc=0; const t=new Float64Array(o.d.length);
+  o.d.forEach((x,i)=>{acc+=x;t[i]=acc*DAY;});
+  S[sym]={sym,name:o.n,t,p:o.p};
+}
+const ORDER=Object.keys(S);
+let lastT=0; for(const s of Object.values(S)) lastT=Math.max(lastT,s.t[s.t.length-1]);
+let firstT=Infinity; for(const s of Object.values(S)) firstT=Math.min(firstT,s.t[0]);
+document.getElementById('asof').textContent=fmtD(lastT);
+
+const params=new URLSearchParams(location.search);
+let sel=(params.get('t')||'NVDA,SPY').toUpperCase().split(',').filter(x=>S[x]);
+if(!sel.length) sel=['NVDA','SPY'];
+let colorOf={}; sel.forEach((s,i)=>colorOf[s]=COLORS[i]);
+let logScale=false;
+let win=[lastT-5*365*DAY,lastT];
+
+function fmtD(t){return new Date(t).toISOString().slice(0,10)}
+function pct(x,d=1){return (x>=0?'+':'')+(x*100).toFixed(d)+'%'}
+function lb(arr,x){let lo=0,hi=arr.length;while(lo<hi){const m=(lo+hi)>>1;if(arr[m]<x)lo=m+1;else hi=m;}return lo;}
+
+// chips
+const chipsEl=document.getElementById('chips');
+function renderChips(){
+  chipsEl.innerHTML='';
+  for(const sym of ORDER){
+    const on=sel.includes(sym);
+    const c=document.createElement('div');
+    c.className='chip'+(on?' on':'');
+    c.style.setProperty('--c',colorOf[sym]||'#999');
+    c.innerHTML=`<i class="dot"></i><b>${sym}</b><span>${S[sym].name}</span>`;
+    c.onclick=()=>toggle(sym);
+    chipsEl.appendChild(c);
+  }
+}
+function toggle(sym){
+  if(sel.includes(sym)){ if(sel.length===1) return; sel=sel.filter(x=>x!==sym); delete colorOf[sym]; }
+  else{ if(sel.length>=8) return; sel.push(sym); const used=new Set(Object.values(colorOf)); colorOf[sym]=COLORS.find(c=>!used.has(c)); }
+  const u=new URL(location); u.searchParams.set('t',sel.join(',')); history.replaceState(null,'',u);
+  renderChips(); full();
+}
+
+// range buttons
+const RANGES=[['1月',30],['3月',91],['今年','ytd'],['1年',365],['3年',1095],['5年',1826],['10年',3652],['全部','all']];
+const rangesEl=document.getElementById('ranges');
+RANGES.forEach(([lab,v])=>{
+  const b=document.createElement('button'); b.textContent=lab;
+  b.onclick=()=>{
+    let s;
+    if(v==='all') s=firstT; else if(v==='ytd') s=Date.UTC(new Date(lastT).getUTCFullYear(),0,1)-DAY; else s=lastT-v*DAY;
+    zoomTo(s,lastT); markRange(b);
+  };
+  rangesEl.appendChild(b);
+});
+function markRange(btn){[...rangesEl.children].forEach(x=>x.classList.toggle('on',x===btn));}
+markRange(rangesEl.children[5]);
+
+document.querySelectorAll('#scale button').forEach(b=>b.onclick=()=>{
+  logScale=b.dataset.v==='log';
+  document.querySelectorAll('#scale button').forEach(x=>x.classList.toggle('on',x===b));
+  update();
+});
+
+const chart=echarts.init(document.getElementById('chart'));
+window.addEventListener('resize',()=>chart.resize());
+
+// Build series in growth-multiple space (1 = start of window)
+function compute(){
+  const series=[], stats=[];
+  let ymin=Infinity,ymax=-Infinity;
+  for(const sym of sel){
+    const s=S[sym];
+    const i0=lb(s.t,win[0]); let i1=lb(s.t,win[1]+1)-1;
+    const data=[];
+    if(i0<s.t.length && i1>=i0){
+      const base=s.p[i0];
+      // include a little outside so lines reach the edges while panning
+      const a=Math.max(0,i0-1), b=Math.min(s.t.length-1,i1+1);
+      for(let i=a;i<=b;i++){ const g=s.p[i]/base; data.push([s.t[i],logScale?g:g-1]); }
+      let peak=-Infinity,mdd=0,sum=0,sq=0,n=0;
+      for(let i=i0;i<=i1;i++){
+        const g=s.p[i]/base; ymin=Math.min(ymin,g); ymax=Math.max(ymax,g);
+        peak=Math.max(peak,s.p[i]); mdd=Math.min(mdd,s.p[i]/peak-1);
+        if(i>i0){const r=Math.log(s.p[i]/s.p[i-1]); sum+=r; sq+=r*r; n++;}
+      }
+      const tot=s.p[i1]/base-1, yrs=(s.t[i1]-s.t[i0])/(365.25*DAY);
+      const vol=n>1?Math.sqrt((sq-sum*sum/n)/(n-1)*252):NaN;
+      stats.push({sym,tot,cagr:yrs>0.25?Math.pow(1+tot,1/yrs)-1:NaN,mdd,vol,p0:s.p[i0],p1:s.p[i1],t0:s.t[i0],t1:s.t[i1]});
+    } else stats.push({sym,none:true});
+    series.push({name:sym,type:'line',data,showSymbol:false,sampling:'lttb',lineStyle:{width:1.8},color:colorOf[sym],emphasis:{focus:'series'}});
+  }
+  if(!isFinite(ymin)){ymin=1;ymax=1;}
+  return {series,stats,ymin,ymax};
+}
+
+function axisRange(ymin,ymax){
+  if(logScale){ const pad=Math.pow(ymax/ymin,0.05); return [ymin/pad,ymax*pad]; }
+  const lo=ymin-1, hi=ymax-1, pad=(hi-lo||0.02)*0.06; return [lo-pad,hi+pad];
+}
+
+function baseOption(){
+  return {
+    animation:false,
+    grid:{left:60,right:20,top:16,bottom:80},
+    tooltip:{trigger:'axis',axisPointer:{type:'cross',label:{show:false}},
+      formatter:ps=>{
+        ps=ps.filter(p=>p.seriesName!=='_bg');
+        if(!ps.length) return '';
+        let h=`<div style="font-weight:600;margin-bottom:4px">${fmtD(ps[0].value[0])}</div>`;
+        ps.slice().sort((a,b)=>b.value[1]-a.value[1]).forEach(p=>{
+          const r=logScale?p.value[1]-1:p.value[1];
+          h+=`<div>${p.marker}${p.seriesName} <b style="float:right;margin-left:16px;color:${r>=0?'#16a34a':'#dc2626'}">${pct(r)}</b></div>`;
+        });
+        return h;
+      }},
+    legend:{show:false},
+    xAxis:{type:'time',min:firstT,max:lastT,axisLine:{lineStyle:{color:'#c5cad6'}},axisLabel:{color:'#6b7385',hideOverlap:true},splitLine:{show:false}},
+    yAxis:{type:'value',axisLabel:{color:'#6b7385'},splitLine:{lineStyle:{color:'#eef0f4'}}},
+    dataZoom:[
+      {type:'inside',xAxisIndex:0,filterMode:'none',zoomOnMouseWheel:true,moveOnMouseMove:true,minValueSpan:10*DAY},
+      {type:'slider',xAxisIndex:0,filterMode:'none',height:34,bottom:14,borderColor:'#e6e8ee',fillerColor:'rgba(47,111,222,.12)',
+       handleStyle:{color:'#2f6fde'},moveHandleSize:6,labelFormatter:v=>fmtD(v),textStyle:{color:'#6b7385',fontSize:11},
+       dataBackground:{lineStyle:{color:'#b7c3dc'},areaStyle:{color:'#e9eef8'}},minValueSpan:10*DAY}
+    ],
+    series:[]
+  };
+}
+
+function update(){
+  const {series,stats,ymin,ymax}=compute();
+  const [lo,hi]=axisRange(ymin,ymax);
+  // slider preview uses first selected stock's full price history
+  const s0=S[sel[0]], bg=[]; for(let i=0;i<s0.t.length;i+=3) bg.push([s0.t[i],Math.log(s0.p[i])]);
+  series.unshift({name:'_bg',type:'line',data:bg,xAxisIndex:0,yAxisIndex:1,showSymbol:false,lineStyle:{opacity:0},silent:true,tooltip:{show:false}});
+  chart.setOption({
+    yAxis:[{type:logScale?'log':'value',min:lo,max:hi,logBase:10,
+      axisLabel:{color:'#6b7385',showMinLabel:false,showMaxLabel:false,formatter:v=>{const r=logScale?v-1:v; return (Math.abs(r)>=10?(r*100).toFixed(0):(r*100).toFixed(Math.abs(r)<0.1?1:0))+'%';}},
+      splitLine:{lineStyle:{color:'#eef0f4'}}},
+      {type:'value',show:false,scale:true}],
+    series,
+    markLine:undefined
+  },{replaceMerge:['series','yAxis']});
+  renderStats(stats);
+  document.getElementById('win').textContent=`区间 ${fmtD(win[0])} → ${fmtD(win[1])}（${((win[1]-win[0])/(365.25*DAY)).toFixed(1)} 年）`;
+}
+
+function renderStats(stats){
+  const tb=document.getElementById('stats');
+  tb.innerHTML=stats.sort((a,b)=>(b.tot??-9)-(a.tot??-9)).map(s=>{
+    if(s.none) return `<tr><td><b style="color:${colorOf[s.sym]}">${s.sym}</b> ${S[s.sym].name}</td><td colspan="6" style="text-align:center;color:#6b7385">该区间无数据（${fmtD(S[s.sym].t[0])} 上市）</td></tr>`;
+    const late=s.t0>win[0]+7*DAY?` <span style="color:#6b7385;font-size:.75rem">自 ${fmtD(s.t0)}</span>`:'';
+    const c=x=>x>=0?'pos':'neg';
+    return `<tr><td><b style="color:${colorOf[s.sym]}">${s.sym}</b> ${S[s.sym].name}${late}</td>
+      <td class="${c(s.tot)}"><b>${pct(s.tot)}</b></td>
+      <td class="${isNaN(s.cagr)?'':c(s.cagr)}">${isNaN(s.cagr)?'—':pct(s.cagr)}</td>
+      <td class="neg">${pct(s.mdd)}</td>
+      <td>${isNaN(s.vol)?'—':(s.vol*100).toFixed(1)+'%'}</td>
+      <td>${s.p0.toFixed(2)}</td><td>${s.p1.toFixed(2)}</td></tr>`;
+  }).join('');
+}
+
+function zoomTo(a,b){ win=[Math.max(a,firstT),b]; quiet=true; chart.dispatchAction({type:'dataZoom',startValue:win[0],endValue:win[1]}); quiet=false; update(); }
+
+let raf=0, quiet=false;
+chart.on('dataZoom',()=>{
+  const dz=chart.getOption().dataZoom[0];
+  win=[dz.startValue,dz.endValue];
+  if(!quiet) markRange(null);
+  if(!raf) raf=requestAnimationFrame(()=>{raf=0;update();});
+});
+chart.getZr().on('dblclick',()=>{zoomTo(firstT,lastT);markRange(rangesEl.children[7]);});
+
+function full(){
+  const o=baseOption();
+  o.yAxis=[o.yAxis,{type:'value',show:false,scale:true}];
+  chart.setOption(o,true);
+  quiet=true; chart.dispatchAction({type:'dataZoom',startValue:win[0],endValue:win[1]}); quiet=false;
+  update();
+}
+renderChips(); full();
+</script>
+</body>
+</html>
