@@ -63,7 +63,7 @@
 <body>
 <div class="wrap">
   <h1>美股收益率图表</h1>
-  <p class="sub">点选或输入任意美股代码（可多选对比），数据经 Unusual Whales 实时更新。滚轮或双指缩放、拖动平移、拖底部滑块选区间——「区间收益」视图里<b>收益率始终从可视区间的第一天算起</b>；「价格」看绝对价位，「日涨跌」看每天的涨跌幅；「收益K线」每根蜡烛以前一根收盘为 0%，蜡烛长短就是波动，配滚动年化波动率。</p>
+  <p class="sub">点选或输入任意美股代码（可多选对比），数据经 Unusual Whales 实时更新。滚轮或双指缩放、拖动平移、拖底部滑块选区间——「区间收益」视图里<b>收益率始终从可视区间的第一天算起</b>；「价格」看绝对价位，「日涨跌」看每天的涨跌幅；「收益K线」每根蜡烛以前一根收盘为 0%，蜡烛长短就是波动，可切换「绝对值」把涨跌都翻到 0 轴上方，配滚动年化波动率。</p>
 
   <div class="panel">
     <div class="lbl">股票（点击切换，最多 8 只）</div>
@@ -89,6 +89,9 @@
     </div>
     <div class="bar kbar" id="kbar" style="display:none;margin-top:10px">
       <div class="seg" id="focus"></div>
+      <div class="seg" id="absmode">
+        <button data-v="0" class="on">涨跌</button><button data-v="1">绝对值</button>
+      </div>
       <div class="seg" id="period">
         <button data-v="auto" class="on">自动</button><button data-v="1m">1分</button><button data-v="5m">5分</button><button data-v="30m">30分</button><button data-v="1h">60分</button><button data-v="d">日K</button><button data-v="w">周K</button><button data-v="m">月K</button><button data-v="y">年K</button>
       </div>
@@ -131,7 +134,7 @@ let sel=[...new Set((params.get('t')||'NVDA,SPY').toUpperCase().split(',').map(x
 if(!sel.length) sel=['NVDA','SPY'];
 for(const x of sel) if(!S[x]) addCustomEntry(x);
 let colorOf={}; sel.forEach((s,i)=>colorOf[s]=COLORS[i]);
-let logScale=false, view=params.get('v')||'ret', period=params.get('p')||'auto', focus=null;
+let logScale=false, view=params.get('v')||'ret', period=params.get('p')||'auto', focus=null, absMode=params.get('a')==='1', KRAW=[];
 let win=[lastT-5*365*DAY,lastT];
 
 function fmtD(t){return new Date(t).toISOString().slice(0,10)}
@@ -200,7 +203,7 @@ function removeSym(sym){
   if(!sel.length){sel=['SPY'];colorOf.SPY=COLORS[0];}
   syncURL(); renderChips(); full();
 }
-function syncURL(){const u=new URL(location);u.searchParams.set('t',sel.join(','));if(view!=='ret')u.searchParams.set('v',view);else u.searchParams.delete('v');if(view==='kline'&&period!=='auto')u.searchParams.set('p',period);else u.searchParams.delete('p');history.replaceState(null,'',u);}
+function syncURL(){const u=new URL(location);u.searchParams.set('t',sel.join(','));if(view!=='ret')u.searchParams.set('v',view);else u.searchParams.delete('v');if(view==='kline'&&period!=='auto')u.searchParams.set('p',period);else u.searchParams.delete('p');if(view==='kline'&&absMode)u.searchParams.set('a','1');else u.searchParams.delete('a');history.replaceState(null,'',u);}
 
 // ---------- 选股 ----------
 const chipsEl=document.getElementById('chips');
@@ -271,6 +274,14 @@ window.addEventListener('resize',()=>chart.resize());
 
 
 // ---------- 收益K线 ----------
+// 绝对值K线：实体 0→|收益|，上影线到本根内最大绝对偏离；颜色保留涨跌方向
+const UPC='#16a34a', DNC='#dc2626';
+function absItem(x,v){ // v=[o,c,l,h] signed
+  const a=Math.abs(v[1]), H=Math.max(a,Math.abs(v[2]),Math.abs(v[3]));
+  const col=v[1]>=0?UPC:DNC;
+  return {value:x===null?[0,a,0,H]:[x,0,a,0,H],itemStyle:{color:col,color0:col,borderColor:col,borderColor0:col}};
+}
+
 document.querySelectorAll('#period button').forEach(b=>b.onclick=()=>{
   period=b.dataset.v; document.querySelectorAll('#period button').forEach(x=>x.classList.toggle('on',x===b)); intraZoom=null; syncURL(); full();
 });
@@ -319,17 +330,18 @@ function computeK(){
   if(!k){ info.innerHTML=S[focus]&&S[focus].fetched?'这只股票没有 UW 的 K 线数据':'正在取 K 线数据…'; return {series:[],kmin:-.05,kmax:.05,vmax:1}; }
   const i0=lb(k.out.map(x=>x[0]),win[0]), i1=lb(k.out.map(x=>x[0]),win[1]+1)-1;
   let kmin=0,kmax=0,sumAbs=0,sumAmp=0,n=0,big=null;
-  for(let i=Math.max(0,i0);i<=i1;i++){ const [,o_,c_,l_,h_]=k.out[i]; kmin=Math.min(kmin,l_); kmax=Math.max(kmax,h_); sumAbs+=Math.abs(c_); sumAmp+=h_-l_; n++; if(!big||Math.abs(c_)>Math.abs(big[2])) big=k.out[i]; }
+  for(let i=Math.max(0,i0);i<=i1;i++){ const [,o_,c_,l_,h_]=k.out[i]; if(absMode){kmax=Math.max(kmax,Math.abs(l_),Math.abs(h_));} else {kmin=Math.min(kmin,l_); kmax=Math.max(kmax,h_);} sumAbs+=Math.abs(c_); sumAmp+=h_-l_; n++; if(!big||Math.abs(c_)>Math.abs(big[2])) big=k.out[i]; }
   let vmax=0; for(const [tt,v] of k.vol) if(tt>=win[0]&&tt<=win[1]) vmax=Math.max(vmax,v);
   let sm=0,sq=0,m=0; for(let i=Math.max(0,i0);i<=i1;i++){const r=Math.log(1+k.out[i][2]); sm+=r; sq+=r*r; m++;}
   const rv=m>1?Math.sqrt((sq-sm*sm/m)/(m-1)*PPY[per]):NaN;
   const P=PNAME[per];
-  info.innerHTML=n?`<b>${esc(focus)}</b> · ${P}K · 区间内 ${n} 根　平均|${P}收益| <b>${(sumAbs/n*100).toFixed(2)}%</b>　平均${P}振幅 <b>${(sumAmp/n*100).toFixed(2)}%</b>　实现波动率（年化）<b>${isNaN(rv)?'—':(rv*100).toFixed(1)+'%'}</b>　最大单${P} <b class="${big[2]>=0?'pos':'neg'}">${pct(big[2],2)}</b>（${fmtD(big[0])}）<br>蜡烛以上一${P}收盘为 0%：实体=开盘跳空→收盘，影线=${P}内最高/最低；橙线=滚动 ${NWIN[per]} ${P}年化波动率（右轴）。数据来自 Unusual Whales，2016 年起。`:'该区间没有 K 线数据';
+  info.innerHTML=n?`<b>${esc(focus)}</b> · ${P}K · 区间内 ${n} 根　平均|${P}收益| <b>${(sumAbs/n*100).toFixed(2)}%</b>　平均${P}振幅 <b>${(sumAmp/n*100).toFixed(2)}%</b>　实现波动率（年化）<b>${isNaN(rv)?'—':(rv*100).toFixed(1)+'%'}</b>　最大单${P} <b class="${big[2]>=0?'pos':'neg'}">${pct(big[2],2)}</b>（${fmtD(big[0])}）<br>${absMode?`绝对值模式：实体=|${P}收益|，上影线=${P}内最大绝对偏离，绿=涨、红=跌；`:`蜡烛以上一${P}收盘为 0%：实体=开盘跳空→收盘，影线=${P}内最高/最低；`}橙线=滚动 ${NWIN[per]} ${P}年化波动率（右轴）。数据来自 Unusual Whales，2016 年起。`:'该区间没有 K 线数据';
   const series=[
-    {name:focus,type:'candlestick',data:k.out,barMaxWidth:14,
+    {name:focus,type:'candlestick',data:absMode?k.out.map(x=>absItem(x[0],x.slice(1))):k.out,barMaxWidth:14,large:false,
      itemStyle:{color:'#16a34a',color0:'#dc2626',borderColor:'#16a34a',borderColor0:'#dc2626'}},
     {name:'波动率',type:'line',data:k.vol,yAxisIndex:2,showSymbol:false,lineStyle:{width:1.6,color:'#e8590c'},color:'#e8590c',z:5}
   ];
+  KRAW=k.out;
   return {series,kmin,kmax,vmax};
 }
 
@@ -371,11 +383,11 @@ function renderIntra(keepZoom){
   let z=keepZoom&&intraZoom?intraZoom:{s:Math.max(0,n-200),e:n-1};
   if(z.e>=n-2) { const span=z.e-z.s; z={s:Math.max(0,n-1-span),e:n-1}; }
   const yr=()=>{let lo=0,hi=0,vm=0,sa=0,sp=0,k=0,sm=0,sq=0;
-    for(let i=z.s;i<=z.e;i++){const [o_,c_,l_,h_]=out[i];lo=Math.min(lo,l_);hi=Math.max(hi,h_);if(vol[i])vm=Math.max(vm,vol[i]);sa+=Math.abs(c_);sp+=h_-l_;k++;sm+=rets[i];sq+=rets[i]*rets[i];}
+    for(let i=z.s;i<=z.e;i++){const [o_,c_,l_,h_]=out[i];if(absMode){hi=Math.max(hi,Math.abs(l_),Math.abs(h_));}else{lo=Math.min(lo,l_);hi=Math.max(hi,h_);}if(vol[i])vm=Math.max(vm,vol[i]);sa+=Math.abs(c_);sp+=h_-l_;k++;sm+=rets[i];sq+=rets[i]*rets[i];}
     return {lo,hi,vm,sa,sp,k,rv:k>1?Math.sqrt((sq-sm*sm/k)/(k-1)*PPY[iv]):NaN};};
   const R=yr(), pad=(R.hi-R.lo||0.002)*0.06, P=PNAME[iv];
   const sesTag={pr:'盘前',r:'',po:'盘后'};
-  info.innerHTML=`<b>${esc(focus)}</b> · ${P}K · 可视 ${R.k} 根（共 ${n} 根，${cats[0]} 起，美东时间）　平均|收益| <b>${(R.sa/R.k*100).toFixed(3)}%</b>　平均振幅 <b>${(R.sp/R.k*100).toFixed(3)}%</b>　实现波动率（年化）<b>${isNaN(R.rv)?'—':(R.rv*100).toFixed(1)+'%'}</b>　最新 <b>$${money(d.c.at(-1))}</b>${d.s.at(-1)!=='r'?`<span class="tag ext">${sesTag[d.s.at(-1)]||''}</span>`:''}<br>每根以前一根收盘为 0%；含盘前盘后（不含夜盘）；年化按每年 252 个交易日、常规时段根数折算，仅作量级参考。橙线=滚动 ${N} 根年化波动率（断档跳空不计入）。`;
+  info.innerHTML=`<b>${esc(focus)}</b> · ${P}K · 可视 ${R.k} 根（共 ${n} 根，${cats[0]} 起，美东时间）　平均|收益| <b>${(R.sa/R.k*100).toFixed(3)}%</b>　平均振幅 <b>${(R.sp/R.k*100).toFixed(3)}%</b>　实现波动率（年化）<b>${isNaN(R.rv)?'—':(R.rv*100).toFixed(1)+'%'}</b>　最新 <b>$${money(d.c.at(-1))}</b>${d.s.at(-1)!=='r'?`<span class="tag ext">${sesTag[d.s.at(-1)]||''}</span>`:''}<br>${absMode?'绝对值模式：实体=|收益|，上影线=本根最大绝对偏离，绿=涨、红=跌；':'每根以前一根收盘为 0%；'}含盘前盘后（不含夜盘）；年化按每年 252 个交易日、常规时段根数折算，仅作量级参考。橙线=滚动 ${N} 根年化波动率（断档跳空不计入）。`;
   chart.setOption({
     animation:false,grid:{left:64,right:52,top:16,bottom:80},
     tooltip:{trigger:'axis',axisPointer:{type:'cross',label:{show:false}},formatter:ps=>{
@@ -386,11 +398,11 @@ function renderIntra(keepZoom){
         +(vol[i]?`<div style="color:#e8590c">滚动年化波动率<b style="float:right;margin-left:16px">${(vol[i]*100).toFixed(1)}%</b></div>`:'');
     }},
     xAxis:{type:'category',data:cats,axisLine:{lineStyle:{color:'#c5cad6'}},axisLabel:{color:'#6b7385',hideOverlap:true}},
-    yAxis:[{type:'value',min:R.lo-pad,max:R.hi+pad,axisLabel:{color:'#6b7385',showMinLabel:false,showMaxLabel:false,formatter:v=>(v*100).toFixed(R.hi-R.lo<0.01?2:1)+'%'},splitLine:{lineStyle:{color:'#eef0f4'}}},
+    yAxis:[{type:'value',min:absMode?0:R.lo-pad,max:R.hi+pad,axisLabel:{color:'#6b7385',showMinLabel:false,showMaxLabel:false,formatter:v=>(v*100).toFixed(R.hi-R.lo<0.01?2:1)+'%'},splitLine:{lineStyle:{color:'#eef0f4'}}},
            {type:'value',position:'right',min:0,max:(R.vm||0.5)*1.15,axisLabel:{color:'#e8590c',formatter:v=>(v*100).toFixed(0)+'%',showMaxLabel:false},splitLine:{show:false}}],
     dataZoom:[{type:'inside',startValue:z.s,endValue:z.e,minValueSpan:10},
       {type:'slider',startValue:z.s,endValue:z.e,height:34,bottom:14,borderColor:'#e6e8ee',fillerColor:'rgba(47,111,222,.12)',handleStyle:{color:'#2f6fde'},textStyle:{color:'#6b7385',fontSize:11},minValueSpan:10}],
-    series:[{name:focus,type:'candlestick',data:out,barMaxWidth:14,itemStyle:{color:'#16a34a',color0:'#dc2626',borderColor:'#16a34a',borderColor0:'#dc2626'}},
+    series:[{name:focus,type:'candlestick',data:absMode?out.map(v=>absItem(null,v)):out,barMaxWidth:14,large:false,itemStyle:{color:'#16a34a',color0:'#dc2626',borderColor:'#16a34a',borderColor0:'#dc2626'}},
             {name:'波动率',type:'line',data:vol,yAxisIndex:1,showSymbol:false,lineStyle:{width:1.6,color:'#e8590c'},color:'#e8590c',connectNulls:false}]
   },true);
   intraZoom=z;
@@ -462,7 +474,7 @@ function baseOption(){
           const cd=ps.find(p=>p.seriesType==='candlestick'), vl=ps.find(p=>p.seriesName==='波动率');
           const P=PNAME[curPeriod()];
           let h=`<div style="font-weight:600;margin-bottom:4px">${fmtD(ps[0].value[0])} 起的一${P}</div>`;
-          if(cd){ const [,o_,c_,l_,h_]=cd.data; const row=(k,v,c)=>`<div>${k}<b style="float:right;margin-left:16px;color:${c||(v>=0?'#16a34a':'#dc2626')}">${pct(v,2)}</b></div>`;
+          if(cd){ const [,o_,c_,l_,h_]=KRAW[cd.dataIndex]; const row=(k,v,c)=>`<div>${k}<b style="float:right;margin-left:16px;color:${c||(v>=0?'#16a34a':'#dc2626')}">${pct(v,2)}</b></div>`;
             h+=row(P+'收益',c_)+row('开盘跳空',o_)+row('最高',h_)+row('最低',l_)+`<div>振幅<b style="float:right;margin-left:16px">${((h_-l_)*100).toFixed(2)}%</b></div>`; }
           if(vl) h+=`<div style="color:#e8590c">滚动年化波动率<b style="float:right;margin-left:16px">${(vl.value[1]*100).toFixed(1)}%</b></div>`;
           return h;
@@ -495,7 +507,7 @@ function update(){
   if(view==='kline'){
     const k=computeK(); series.length=0; series.push(...k.series);
     const pad=(k.kmax-k.kmin||0.02)*0.06;
-    yMain={type:'value',min:k.kmin-pad,max:k.kmax+pad,axisLabel:{color:'#6b7385',showMinLabel:false,showMaxLabel:false,formatter:v=>(v*100).toFixed(Math.abs(k.kmax-k.kmin)<0.1?1:0)+'%'},splitLine:{lineStyle:{color:'#eef0f4'}}};
+    yMain={type:'value',min:absMode?0:k.kmin-pad,max:k.kmax+pad,axisLabel:{color:'#6b7385',showMinLabel:false,showMaxLabel:false,formatter:v=>(v*100).toFixed(Math.abs(k.kmax-k.kmin)<0.1?1:0)+'%'},splitLine:{lineStyle:{color:'#eef0f4'}}};
     yVol={type:'value',position:'right',min:0,max:(k.vmax||0.5)*1.15,axisLabel:{color:'#e8590c',formatter:v=>(v*100).toFixed(0)+'%',showMaxLabel:false},splitLine:{show:false},axisLine:{show:false}};
   }
   const bgS=S[sel.find(x=>S[x]&&S[x].t.length)||'SPY'], bg=[];
@@ -557,6 +569,7 @@ function full(){
 }
 
 document.querySelectorAll('#period button').forEach(x=>x.classList.toggle('on',x.dataset.v===period));
+document.querySelectorAll('#absmode button').forEach(x=>{x.classList.toggle('on',x.dataset.v===(absMode?'1':'0'));x.onclick=()=>{absMode=x.dataset.v==='1';document.querySelectorAll('#absmode button').forEach(y=>y.classList.toggle('on',y===x));syncURL();update();};});
 sel.forEach(x=>loadLive(x,true));
 renderChips(); setView(['ret','price','daily','kline'].includes(view)?view:'ret');
 setInterval(()=>{ if(document.visibilityState!=='visible') return; sel.forEach(x=>loadLive(x)); if(isIntra()) loadIntra(focus,period); },60000);
