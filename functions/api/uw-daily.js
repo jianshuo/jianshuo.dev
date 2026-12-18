@@ -1,7 +1,7 @@
 // /api/uw-daily?t=TICKER —— 美股收益率图表（/a/stock-returns/）的 Unusual Whales 日线代理。
 // UW 密钥只在服务端（Pages secret UW_API_KEY）。UW 的 /ohlc/1d 一次最多约一年，
 // 所以按自然年翻页（最早 2016），往年页边缘缓存 7 天、当年页 60 秒；整份响应再缓存 60 秒。
-// 返回：常规时段收盘价序列（拆股调整、不含分红）+ 最新一笔（含盘前/盘后）。
+// 返回：常规时段日线 OHLC（拆股调整、不含分红）+ 最新一笔（含夜盘/盘前/盘后）。
 
 const FIRST_YEAR = 2016;
 const UW = "https://api.unusualwhales.com/api/stock";
@@ -53,8 +53,39 @@ export async function onRequestGet(context) {
   const t = (url.searchParams.get("t") || "").trim().toUpperCase().replace(/\./g, "-");
   if (!/^[A-Z][A-Z0-9-]{0,9}$/.test(t)) return json({ error: "代码格式不对" }, 400);
 
+  // 分时：/api/uw-daily?t=X&i=1m|5m|30m|1h —— UW 最近 2500 根（含盘前盘后，去掉夜盘），缓存 30 秒
+  const iv = url.searchParams.get("i");
+  if (iv) {
+    if (!["1m", "5m", "30m", "1h"].includes(iv)) return json({ error: "周期只支持 1m/5m/30m/1h" }, 400);
+    let body;
+    try {
+      body = await uwGet(env, `/${t}/ohlc/${iv}?limit=2500`, 30);
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+    const rows = (body?.data || [])
+      .filter((r) => r.market_time !== "ov" && r.close != null)
+      .sort((a, b) => (a.start_time < b.start_time ? -1 : 1));
+    if (!rows.length) return json({ error: `UW 没有 ${t} 的分时数据` }, 404, 30);
+    return json(
+      {
+        t,
+        i: iv,
+        ts: rows.map((r) => Date.parse(r.start_time)),
+        s: rows.map((r) => r.market_time),
+        o: rows.map((r) => +r.open),
+        h: rows.map((r) => +r.high),
+        l: rows.map((r) => +r.low),
+        c: rows.map((r) => +r.close),
+        fetchedAt: new Date().toISOString(),
+      },
+      200,
+      30
+    );
+  }
+
   const cache = caches.default;
-  const fullKey = new Request(`https://jianshuo.dev/api/uw-daily?t=${t}`);
+  const fullKey = new Request(`https://jianshuo.dev/api/uw-daily?v=2&t=${t}`);
   const hit = await cache.match(fullKey);
   if (hit) return hit;
 
@@ -89,12 +120,14 @@ export async function onRequestGet(context) {
 
   if (!pages.length) return json({ error: `UW 没有 ${t} 的数据` }, 404, 60);
 
-  const close = new Map();
+  const bars = new Map();
   for (const rows of pages)
     for (const r of rows)
-      if (r.market_time === "r" && r.close != null && !close.has(r.date)) close.set(r.date, +r.close);
-  const dates = [...close.keys()].sort();
-  const c = dates.map((d) => close.get(d));
+      if (r.market_time === "r" && r.close != null && !bars.has(r.date))
+        bars.set(r.date, [+r.open, +r.high, +r.low, +r.close]);
+  const dates = [...bars.keys()].sort();
+  const col = (k) => dates.map((d) => bars.get(d)[k]);
+  const [o, h, l, c] = [col(0), col(1), col(2), col(3)];
 
   // 最新一笔：最近日期里按 po > r > pr > ov（夜盘）取
   let last = null;
@@ -117,6 +150,9 @@ export async function onRequestGet(context) {
       name: info.full_name || info.short_name || t,
       sector: info.sector || null,
       d: dates,
+      o,
+      h,
+      l,
       c,
       last,
       etToday: today,
