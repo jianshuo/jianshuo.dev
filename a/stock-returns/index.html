@@ -42,37 +42,61 @@
   html,body{overflow-x:hidden}
   .panel{min-width:0}
   @media(max-width:600px){#chart{height:400px}h1{font-size:1.25rem}.seg button{padding:6px 8px;font-size:.78rem}.panel{padding:12px}.chip{padding:5px 10px}.chip span{display:none}}
+  .addrow{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center}
+  .addrow input{border:1px solid var(--line);border-radius:9px;padding:7px 12px;font-size:.88rem;width:240px;max-width:100%;text-transform:uppercase;outline:none}
+  .addrow input:focus{border-color:var(--accent)}
+  .addrow button{border:0;background:var(--accent);color:#fff;border-radius:9px;padding:7px 14px;font-size:.86rem;font-weight:600;cursor:pointer}
+  .msg{font-size:.8rem;color:var(--soft)} .msg.err{color:var(--down)}
+  .chip .x{color:var(--soft);font-size:.9rem;margin-left:2px;padding:0 2px}
+  .chip .x:hover{color:var(--down)}
+  .chip.ld{opacity:.6}
+  .tag{display:inline-block;font-size:.7rem;padding:1px 6px;border-radius:5px;background:#eef2fb;color:var(--accent);margin-left:4px;font-weight:600}
+  .tag.ext{background:#fff4e5;color:#b45309}
+  .live{display:inline-flex;align-items:center;gap:6px;font-size:.8rem;color:var(--soft)}
+  .live i{width:7px;height:7px;border-radius:50%;background:#16a34a;animation:pl 1.6s infinite}
+  @keyframes pl{50%{opacity:.25}}
+  .ctl{display:flex;gap:8px;flex-wrap:wrap}
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>美股收益率图表</h1>
-  <p class="sub">点选股票（可多选对比）。滚轮或双指缩放、拖动平移、拖底部滑块选区间——<b>收益率始终从可视区间的第一天算起</b>，表格同步给出该区间的收益、年化、最大回撤和波动率。</p>
+  <p class="sub">点选或输入任意美股代码（可多选对比），数据经 Unusual Whales 实时更新。滚轮或双指缩放、拖动平移、拖底部滑块选区间——「区间收益」视图里<b>收益率始终从可视区间的第一天算起</b>；「价格」看绝对价位，「日涨跌」看每天的涨跌幅。</p>
 
   <div class="panel">
     <div class="lbl">股票（点击切换，最多 8 只）</div>
     <div class="chips" id="chips"></div>
+    <div class="addrow">
+      <input id="q" placeholder="输入任意美股代码，如 COIN" autocomplete="off" spellcheck="false">
+      <button id="add">添加</button>
+      <span class="msg" id="msg"></span>
+    </div>
   </div>
 
   <div class="panel">
     <div class="bar">
       <div class="seg" id="ranges"></div>
-      <div class="seg" id="scale">
-        <button data-v="lin" class="on">线性</button><button data-v="log">对数</button>
+      <div class="ctl">
+        <div class="seg" id="view">
+          <button data-v="ret" class="on">区间收益</button><button data-v="price">价格</button><button data-v="daily">日涨跌</button>
+        </div>
+        <div class="seg" id="scale">
+          <button data-v="lin" class="on">线性</button><button data-v="log">对数</button>
+        </div>
       </div>
     </div>
     <div id="chart"></div>
-    <div class="bar"><span class="win" id="win"></span><span class="hint">滚轮缩放 · 拖动平移 · 双击回到全部</span></div>
+    <div class="bar"><span class="win" id="win"></span><span class="live" id="live"></span></div>
   </div>
 
   <div class="panel tw">
     <table>
-      <thead><tr><th>股票</th><th>区间收益</th><th>年化</th><th>最大回撤</th><th>年化波动</th><th>起始价</th><th>结束价</th></tr></thead>
+      <thead><tr><th>股票</th><th>区间收益</th><th>年化</th><th>最大回撤</th><th>年化波动</th><th>起始价</th><th>结束价</th><th>最新价</th></tr></thead>
       <tbody id="stats"></tbody>
     </table>
   </div>
 
-  <p class="foot">数据：Yahoo Finance 分红+拆股复权日收盘价（即含分红再投资的总回报），2005-01-03 起，截至 <span id="asof"></span>。上市晚于区间起点的股票从上市首日起算。仅供参考，不构成投资建议。</p>
+  <p class="foot">数据：预设 16 只用 Yahoo Finance 分红+拆股复权价（含分红再投资的总回报，2005 年起），截至 <span id="asof"></span> 之后接 Unusual Whales 日线按比例衔接；自己输入的代码全部来自 Unusual Whales，2016 年起，只做拆股调整、<b>不含分红</b>（价格收益）。最新价含夜盘/盘前/盘后，页面开着时每 60 秒刷新。上市晚于区间起点的股票从上市首日起算。仅供参考，不构成投资建议。</p>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.5.1/echarts.min.js"></script>
@@ -80,51 +104,129 @@
 <script>
 const COLORS=['#2f6fde','#e8590c','#0f9d58','#c2185b','#7b1fa2','#00838f','#b08800','#5d4037'];
 const DAY=86400000;
-// decode: d = delta-encoded days since epoch
+const SESSION={ov:'夜盘',pr:'盘前',r:'常规',po:'盘后'};
 const S={};
 for(const [sym,o] of Object.entries(window.STOCKS)){
-  let acc=0; const t=new Float64Array(o.d.length);
-  o.d.forEach((x,i)=>{acc+=x;t[i]=acc*DAY;});
-  S[sym]={sym,name:o.n,t,p:o.p};
+  let acc=0; const t=[];
+  o.d.forEach(x=>{acc+=x;t.push(acc*DAY);});
+  S[sym]={sym,name:o.n,preset:true,base:{t,p:o.p.slice()},t:t.slice(),p:o.p.slice(),last:null,fetched:0};
 }
-const ORDER=Object.keys(S);
-let lastT=0; for(const s of Object.values(S)) lastT=Math.max(lastT,s.t[s.t.length-1]);
-let firstT=Infinity; for(const s of Object.values(S)) firstT=Math.min(firstT,s.t[0]);
-document.getElementById('asof').textContent=fmtD(lastT);
+const PRESETS=Object.keys(S);
+const STATIC_END=Math.max(...PRESETS.map(k=>S[k].base.t.at(-1)));
+document.getElementById('asof').textContent=fmtD(STATIC_END);
+let ORDER=PRESETS.slice();
+let firstT,lastT; recalcBounds();
 
 const params=new URLSearchParams(location.search);
-let sel=(params.get('t')||'NVDA,SPY').toUpperCase().split(',').filter(x=>S[x]);
+let sel=[...new Set((params.get('t')||'NVDA,SPY').toUpperCase().split(',').map(x=>x.trim().replace(/\./g,'-')).filter(x=>/^[A-Z][A-Z0-9-]{0,9}$/.test(x)))].slice(0,8);
 if(!sel.length) sel=['NVDA','SPY'];
+for(const x of sel) if(!S[x]) addCustomEntry(x);
 let colorOf={}; sel.forEach((s,i)=>colorOf[s]=COLORS[i]);
-let logScale=false;
+let logScale=false, view=params.get('v')||'ret';
 let win=[lastT-5*365*DAY,lastT];
 
 function fmtD(t){return new Date(t).toISOString().slice(0,10)}
 function pct(x,d=1){return (x>=0?'+':'')+(x*100).toFixed(d)+'%'}
+function money(x){return x>=1000?x.toFixed(0):x>=10?x.toFixed(2):x.toPrecision(3)}
 function lb(arr,x){let lo=0,hi=arr.length;while(lo<hi){const m=(lo+hi)>>1;if(arr[m]<x)lo=m+1;else hi=m;}return lo;}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function recalcBounds(){
+  const ks=Object.values(S).filter(s=>s.t.length);
+  firstT=Math.min(...ks.map(s=>s.t[0])); lastT=Math.max(...ks.map(s=>s.t.at(-1)));
+}
+function addCustomEntry(sym){
+  S[sym]={sym,name:'加载中…',preset:false,t:[],p:[],last:null,fetched:0,loading:true};
+  ORDER.push(sym);
+}
 
-// chips
+// ---------- UW 实时数据 ----------
+async function loadLive(sym,force){
+  const s=S[sym]; if(!s) return;
+  if(!force && Date.now()-s.fetched<55000) return;
+  s.fetched=Date.now();
+  let j;
+  try{
+    const r=await fetch('/api/uw-daily?t='+encodeURIComponent(sym));
+    j=await r.json();
+    if(!r.ok) throw new Error(j.error||('HTTP '+r.status));
+  }catch(e){
+    if(!s.preset && !s.t.length){ removeSym(sym); setMsg(`${sym}：${e.message}`,true); }
+    return;
+  }
+  const ut=j.d.map(d=>Date.parse(d)), up=j.c.slice();
+  // 最新一笔（盘前/盘后/盘中）作为当天的点
+  let lastPx=null;
+  if(j.last){
+    const lt=Date.parse(j.last.date);
+    if(!ut.length||lt>ut.at(-1)){ut.push(lt);up.push(j.last.price);}
+    else if(lt===ut.at(-1)){up[up.length-1]=j.last.price;}
+    lastPx=j.last.price;
+  }
+  if(s.preset){
+    const bt=s.base.t, bp=s.base.p, Te=bt.at(-1);
+    let k=lb(ut,Te+1)-1;
+    if(k>=0 && ut.length){
+      const ratio=bp.at(-1)/(k<j.c.length?j.c[k]:up[k]);
+      const nt=bt.slice(), np=bp.slice();
+      for(let i=k+1;i<ut.length;i++){nt.push(ut[i]);np.push(+(up[i]*ratio).toPrecision(6));}
+      s.t=nt; s.p=np;
+    }
+  }else{
+    s.name=j.name||sym; s.t=ut; s.p=up; s.loading=false;
+  }
+  s.last=j.last?{...j.last,etToday:j.etToday}:null;
+  s.lastRaw=lastPx;
+  const wasAtEnd=win[1]>=lastT-DAY;
+  recalcBounds();
+  if(wasAtEnd){ const span=win[1]-win[0]; win=[Math.max(firstT,lastT-span),lastT]; }
+  if(!s.preset) setMsg('');
+  renderChips(); full();
+}
+
+function setMsg(t,err){const m=document.getElementById('msg');m.textContent=t;m.className='msg'+(err?' err':'');}
+function removeSym(sym){
+  sel=sel.filter(x=>x!==sym); delete colorOf[sym];
+  if(!S[sym].preset){ delete S[sym]; ORDER=ORDER.filter(x=>x!==sym); }
+  if(!sel.length){sel=['SPY'];colorOf.SPY=COLORS[0];}
+  syncURL(); renderChips(); full();
+}
+function syncURL(){const u=new URL(location);u.searchParams.set('t',sel.join(','));if(view!=='ret')u.searchParams.set('v',view);else u.searchParams.delete('v');history.replaceState(null,'',u);}
+
+// ---------- 选股 ----------
 const chipsEl=document.getElementById('chips');
 function renderChips(){
   chipsEl.innerHTML='';
   for(const sym of ORDER){
-    const on=sel.includes(sym);
+    const s=S[sym], on=sel.includes(sym);
     const c=document.createElement('div');
-    c.className='chip'+(on?' on':'');
+    c.className='chip'+(on?' on':'')+(s.loading?' ld':'');
     c.style.setProperty('--c',colorOf[sym]||'#999');
-    c.innerHTML=`<i class="dot"></i><b>${sym}</b><span>${S[sym].name}</span>`;
-    c.onclick=()=>toggle(sym);
+    c.innerHTML=`<i class="dot"></i><b>${esc(sym)}</b><span>${esc(s.name)}</span>`+(s.preset?'':'<span class="x" title="移除">×</span>');
+    c.onclick=e=>{ if(e.target.classList.contains('x')){removeSym(sym);return;} toggle(sym); };
     chipsEl.appendChild(c);
   }
 }
+function pickColor(sym){const used=new Set(Object.values(colorOf)); colorOf[sym]=COLORS.find(c=>!used.has(c));}
 function toggle(sym){
   if(sel.includes(sym)){ if(sel.length===1) return; sel=sel.filter(x=>x!==sym); delete colorOf[sym]; }
-  else{ if(sel.length>=8) return; sel.push(sym); const used=new Set(Object.values(colorOf)); colorOf[sym]=COLORS.find(c=>!used.has(c)); }
-  const u=new URL(location); u.searchParams.set('t',sel.join(',')); history.replaceState(null,'',u);
-  renderChips(); full();
+  else{ if(sel.length>=8){setMsg('最多同时看 8 只',true);return;} sel.push(sym); pickColor(sym); loadLive(sym); }
+  syncURL(); renderChips(); full();
 }
+function addTicker(){
+  const q=document.getElementById('q');
+  const sym=q.value.trim().toUpperCase().replace(/\./g,'-'); q.value='';
+  if(!sym) return;
+  if(!/^[A-Z][A-Z0-9-]{0,9}$/.test(sym)){setMsg('代码格式不对',true);return;}
+  if(S[sym]){ if(!sel.includes(sym)) toggle(sym); return; }
+  if(sel.length>=8){setMsg('最多同时看 8 只，先关掉一只',true);return;}
+  addCustomEntry(sym); sel.push(sym); pickColor(sym);
+  setMsg(`正在从 Unusual Whales 取 ${sym}…`);
+  syncURL(); renderChips(); loadLive(sym,true);
+}
+document.getElementById('add').onclick=addTicker;
+document.getElementById('q').addEventListener('keydown',e=>{if(e.key==='Enter')addTicker();});
 
-// range buttons
+// ---------- 区间 / 视图 / 刻度 ----------
 const RANGES=[['1月',30],['3月',91],['今年','ytd'],['1年',365],['3年',1095],['5年',1826],['10年',3652],['全部','all']];
 const rangesEl=document.getElementById('ranges');
 RANGES.forEach(([lab,v])=>{
@@ -139,6 +241,13 @@ RANGES.forEach(([lab,v])=>{
 function markRange(btn){[...rangesEl.children].forEach(x=>x.classList.toggle('on',x===btn));}
 markRange(rangesEl.children[5]);
 
+function setView(v){
+  view=v;
+  document.querySelectorAll('#view button').forEach(x=>x.classList.toggle('on',x.dataset.v===v));
+  document.getElementById('scale').style.display=v==='daily'?'none':'';
+  syncURL(); full();
+}
+document.querySelectorAll('#view button').forEach(b=>b.onclick=()=>setView(b.dataset.v));
 document.querySelectorAll('#scale button').forEach(b=>b.onclick=()=>{
   logScale=b.dataset.v==='log';
   document.querySelectorAll('#scale button').forEach(x=>x.classList.toggle('on',x===b));
@@ -148,22 +257,28 @@ document.querySelectorAll('#scale button').forEach(b=>b.onclick=()=>{
 const chart=echarts.init(document.getElementById('chart'));
 window.addEventListener('resize',()=>chart.resize());
 
-// Build series in growth-multiple space (1 = start of window)
+// ---------- 计算 ----------
 function compute(){
   const series=[], stats=[];
   let ymin=Infinity,ymax=-Infinity;
   for(const sym of sel){
     const s=S[sym];
-    const i0=lb(s.t,win[0]); let i1=lb(s.t,win[1]+1)-1;
+    if(!s.t.length){stats.push({sym,loading:true});continue;}
+    const i0=lb(s.t,win[0]); const i1=lb(s.t,win[1]+1)-1;
     const data=[];
     if(i0<s.t.length && i1>=i0){
       const base=s.p[i0];
-      // include a little outside so lines reach the edges while panning
       const a=Math.max(0,i0-1), b=Math.min(s.t.length-1,i1+1);
-      for(let i=a;i<=b;i++){ const g=s.p[i]/base; data.push([s.t[i],logScale?g:g-1]); }
+      for(let i=a;i<=b;i++){
+        let y;
+        if(view==='ret'){ const g=s.p[i]/base; y=logScale?g:g-1; }
+        else if(view==='price'){ y=s.p[i]; }
+        else { if(i===0) continue; y=s.p[i]/s.p[i-1]-1; }
+        data.push([s.t[i],y]);
+        if(i>=i0&&i<=i1){ ymin=Math.min(ymin,y); ymax=Math.max(ymax,y); }
+      }
       let peak=-Infinity,mdd=0,sum=0,sq=0,n=0;
       for(let i=i0;i<=i1;i++){
-        const g=s.p[i]/base; ymin=Math.min(ymin,g); ymax=Math.max(ymax,g);
         peak=Math.max(peak,s.p[i]); mdd=Math.min(mdd,s.p[i]/peak-1);
         if(i>i0){const r=Math.log(s.p[i]/s.p[i-1]); sum+=r; sq+=r*r; n++;}
       }
@@ -171,35 +286,51 @@ function compute(){
       const vol=n>1?Math.sqrt((sq-sum*sum/n)/(n-1)*252):NaN;
       stats.push({sym,tot,cagr:yrs>0.25?Math.pow(1+tot,1/yrs)-1:NaN,mdd,vol,p0:s.p[i0],p1:s.p[i1],t0:s.t[i0],t1:s.t[i1]});
     } else stats.push({sym,none:true});
-    series.push({name:sym,type:'line',data,showSymbol:false,sampling:'lttb',lineStyle:{width:1.8},color:colorOf[sym],emphasis:{focus:'series'}});
+    const common={name:sym,data,color:colorOf[sym],emphasis:{focus:'series'}};
+    if(view==='daily') series.push({...common,type:'bar',barMaxWidth:6,large:true,itemStyle:{opacity:.85}});
+    else series.push({...common,type:'line',showSymbol:false,sampling:'lttb',lineStyle:{width:1.8}});
   }
-  if(!isFinite(ymin)){ymin=1;ymax=1;}
+  if(!isFinite(ymin)){ymin=view==='ret'&&logScale?1:0;ymax=ymin+1;}
   return {series,stats,ymin,ymax};
 }
 
-function axisRange(ymin,ymax){
-  if(logScale){ const pad=Math.pow(ymax/ymin,0.05); return [ymin/pad,ymax*pad]; }
-  const lo=ymin-1, hi=ymax-1, pad=(hi-lo||0.02)*0.06; return [lo-pad,hi+pad];
+function yAxisFor(ymin,ymax){
+  const lab={color:'#6b7385',showMinLabel:false,showMaxLabel:false};
+  if(view==='daily'){
+    const m=Math.max(Math.abs(ymin),Math.abs(ymax))*1.08||0.01;
+    return {type:'value',min:-m,max:m,axisLabel:{...lab,formatter:v=>(v*100).toFixed(Math.abs(m)<0.05?1:0)+'%'},splitLine:{lineStyle:{color:'#eef0f4'}}};
+  }
+  if(view==='price'){
+    if(logScale){const pad=Math.pow(ymax/ymin,0.05);return {type:'log',logBase:10,min:ymin/pad,max:ymax*pad,axisLabel:{...lab,formatter:v=>'$'+money(v)},splitLine:{lineStyle:{color:'#eef0f4'}}};}
+    const pad=(ymax-ymin||ymax*0.02)*0.06;
+    return {type:'value',min:Math.max(0,ymin-pad),max:ymax+pad,axisLabel:{...lab,formatter:v=>'$'+money(v)},splitLine:{lineStyle:{color:'#eef0f4'}}};
+  }
+  // ret: values are g (log) or g-1 (linear)
+  const fmt=v=>{const r=logScale?v-1:v; return (r*100).toFixed(Math.abs(r)<0.1?1:0)+'%';};
+  if(logScale){const pad=Math.pow(ymax/ymin,0.05);return {type:'log',logBase:10,min:ymin/pad,max:ymax*pad,axisLabel:{...lab,formatter:fmt},splitLine:{lineStyle:{color:'#eef0f4'}}};}
+  const pad=(ymax-ymin||0.02)*0.06;
+  return {type:'value',min:ymin-pad,max:ymax+pad,axisLabel:{...lab,formatter:fmt},splitLine:{lineStyle:{color:'#eef0f4'}}};
 }
 
 function baseOption(){
   return {
     animation:false,
-    grid:{left:60,right:20,top:16,bottom:80},
-    tooltip:{trigger:'axis',axisPointer:{type:'cross',label:{show:false}},
+    grid:{left:64,right:20,top:16,bottom:80},
+    tooltip:{trigger:'axis',axisPointer:{type:view==='daily'?'shadow':'cross',label:{show:false}},
       formatter:ps=>{
         ps=ps.filter(p=>p.seriesName!=='_bg');
         if(!ps.length) return '';
         let h=`<div style="font-weight:600;margin-bottom:4px">${fmtD(ps[0].value[0])}</div>`;
         ps.slice().sort((a,b)=>b.value[1]-a.value[1]).forEach(p=>{
-          const r=logScale?p.value[1]-1:p.value[1];
-          h+=`<div>${p.marker}${p.seriesName} <b style="float:right;margin-left:16px;color:${r>=0?'#16a34a':'#dc2626'}">${pct(r)}</b></div>`;
+          let txt,col;
+          if(view==='price'){ txt='$'+money(p.value[1]); col='#1d2330'; }
+          else { const r=view==='ret'&&logScale?p.value[1]-1:p.value[1]; txt=pct(r,view==='daily'?2:1); col=r>=0?'#16a34a':'#dc2626'; }
+          h+=`<div>${p.marker}${p.seriesName} <b style="float:right;margin-left:16px;color:${col}">${txt}</b></div>`;
         });
         return h;
       }},
-    legend:{show:false},
     xAxis:{type:'time',min:firstT,max:lastT,axisLine:{lineStyle:{color:'#c5cad6'}},axisLabel:{color:'#6b7385',hideOverlap:true},splitLine:{show:false}},
-    yAxis:{type:'value',axisLabel:{color:'#6b7385'},splitLine:{lineStyle:{color:'#eef0f4'}}},
+    yAxis:[{type:'value'},{type:'value',show:false,scale:true}],
     dataZoom:[
       {type:'inside',xAxisIndex:0,filterMode:'none',zoomOnMouseWheel:true,moveOnMouseMove:true,minValueSpan:10*DAY},
       {type:'slider',xAxisIndex:0,filterMode:'none',height:34,bottom:14,borderColor:'#e6e8ee',fillerColor:'rgba(47,111,222,.12)',
@@ -212,40 +343,41 @@ function baseOption(){
 
 function update(){
   const {series,stats,ymin,ymax}=compute();
-  const [lo,hi]=axisRange(ymin,ymax);
-  // slider preview uses first selected stock's full price history
-  const s0=S[sel[0]], bg=[]; for(let i=0;i<s0.t.length;i+=3) bg.push([s0.t[i],Math.log(s0.p[i])]);
-  series.unshift({name:'_bg',type:'line',data:bg,xAxisIndex:0,yAxisIndex:1,showSymbol:false,lineStyle:{opacity:0},silent:true,tooltip:{show:false}});
-  chart.setOption({
-    yAxis:[{type:logScale?'log':'value',min:lo,max:hi,logBase:10,
-      axisLabel:{color:'#6b7385',showMinLabel:false,showMaxLabel:false,formatter:v=>{const r=logScale?v-1:v; return (Math.abs(r)>=10?(r*100).toFixed(0):(r*100).toFixed(Math.abs(r)<0.1?1:0))+'%';}},
-      splitLine:{lineStyle:{color:'#eef0f4'}}},
-      {type:'value',show:false,scale:true}],
-    series,
-    markLine:undefined
-  },{replaceMerge:['series','yAxis']});
+  const bgS=S[sel.find(x=>S[x]&&S[x].t.length)||'SPY'], bg=[];
+  for(let i=0;i<bgS.t.length;i+=3) bg.push([bgS.t[i],Math.log(bgS.p[i])]);
+  series.unshift({name:'_bg',type:'line',data:bg,yAxisIndex:1,showSymbol:false,lineStyle:{opacity:0},silent:true,tooltip:{show:false}});
+  chart.setOption({xAxis:{min:firstT,max:lastT},yAxis:[yAxisFor(ymin,ymax),{type:'value',show:false,scale:true}],series},{replaceMerge:['series','yAxis']});
   renderStats(stats);
   document.getElementById('win').textContent=`区间 ${fmtD(win[0])} → ${fmtD(win[1])}（${((win[1]-win[0])/(365.25*DAY)).toFixed(1)} 年）`;
+  const live=sel.map(x=>S[x]).filter(s=>s&&s.last);
+  document.getElementById('live').innerHTML=live.length?`<i></i>实时 · ${new Date(Math.max(...live.map(s=>s.fetched))).toLocaleTimeString('zh-CN',{hour12:false})} 更新`:'';
+}
+
+function lastCell(s){
+  if(!s.last) return '—';
+  const st=s.last.date<s.last.etToday?'收盘 '+s.last.date.slice(5):SESSION[s.last.session];
+  return `$${money(s.last.price)}<span class="tag${s.last.session!=='r'?' ext':''}">${st}</span>`;
 }
 
 function renderStats(stats){
   const tb=document.getElementById('stats');
-  tb.innerHTML=stats.sort((a,b)=>(b.tot??-9)-(a.tot??-9)).map(s=>{
-    if(s.none) return `<tr><td><b style="color:${colorOf[s.sym]}">${s.sym}</b> ${S[s.sym].name}</td><td colspan="6" style="text-align:center;color:#6b7385">该区间无数据（${fmtD(S[s.sym].t[0])} 上市）</td></tr>`;
-    const late=s.t0>win[0]+7*DAY?` <span style="color:#6b7385;font-size:.75rem">自 ${fmtD(s.t0)}</span>`:'';
+  tb.innerHTML=stats.sort((a,b)=>(b.tot??-9)-(a.tot??-9)).map(r=>{
+    const s=S[r.sym], nm=`<b style="color:${colorOf[r.sym]}">${esc(r.sym)}</b> ${esc(s.name)}`+(s.preset?'':'<span class="tag" title="Unusual Whales，不含分红">UW</span>');
+    if(r.loading) return `<tr><td>${nm}</td><td colspan="7" style="text-align:center;color:#6b7385">加载中…</td></tr>`;
+    if(r.none) return `<tr><td>${nm}</td><td colspan="6" style="text-align:center;color:#6b7385">该区间无数据（${fmtD(s.t[0])} 起）</td><td>${lastCell(s)}</td></tr>`;
+    const late=r.t0>win[0]+7*DAY?` <span style="color:#6b7385;font-size:.75rem">自 ${fmtD(r.t0)}</span>`:'';
     const c=x=>x>=0?'pos':'neg';
-    return `<tr><td><b style="color:${colorOf[s.sym]}">${s.sym}</b> ${S[s.sym].name}${late}</td>
-      <td class="${c(s.tot)}"><b>${pct(s.tot)}</b></td>
-      <td class="${isNaN(s.cagr)?'':c(s.cagr)}">${isNaN(s.cagr)?'—':pct(s.cagr)}</td>
-      <td class="neg">${pct(s.mdd)}</td>
-      <td>${isNaN(s.vol)?'—':(s.vol*100).toFixed(1)+'%'}</td>
-      <td>${s.p0.toFixed(2)}</td><td>${s.p1.toFixed(2)}</td></tr>`;
+    return `<tr><td>${nm}${late}</td>
+      <td class="${c(r.tot)}"><b>${pct(r.tot)}</b></td>
+      <td class="${isNaN(r.cagr)?'':c(r.cagr)}">${isNaN(r.cagr)?'—':pct(r.cagr)}</td>
+      <td class="neg">${pct(r.mdd)}</td>
+      <td>${isNaN(r.vol)?'—':(r.vol*100).toFixed(1)+'%'}</td>
+      <td>${money(r.p0)}</td><td>${money(r.p1)}</td><td>${lastCell(s)}</td></tr>`;
   }).join('');
 }
 
-function zoomTo(a,b){ win=[Math.max(a,firstT),b]; quiet=true; chart.dispatchAction({type:'dataZoom',startValue:win[0],endValue:win[1]}); quiet=false; update(); }
-
 let raf=0, quiet=false;
+function zoomTo(a,b){ win=[Math.max(a,firstT),b]; quiet=true; chart.dispatchAction({type:'dataZoom',startValue:win[0],endValue:win[1]}); quiet=false; update(); }
 chart.on('dataZoom',()=>{
   const dz=chart.getOption().dataZoom[0];
   win=[dz.startValue,dz.endValue];
@@ -255,13 +387,14 @@ chart.on('dataZoom',()=>{
 chart.getZr().on('dblclick',()=>{zoomTo(firstT,lastT);markRange(rangesEl.children[7]);});
 
 function full(){
-  const o=baseOption();
-  o.yAxis=[o.yAxis,{type:'value',show:false,scale:true}];
-  chart.setOption(o,true);
+  chart.setOption(baseOption(),true);
   quiet=true; chart.dispatchAction({type:'dataZoom',startValue:win[0],endValue:win[1]}); quiet=false;
   update();
 }
-renderChips(); full();
+
+renderChips(); setView(['ret','price','daily'].includes(view)?view:'ret');
+sel.forEach(x=>loadLive(x,true));
+setInterval(()=>{ if(document.visibilityState==='visible') sel.forEach(x=>loadLive(x)); },60000);
 </script>
 </body>
 </html>
