@@ -30,7 +30,8 @@ export async function onRequest({ params, request }) {
     let r;
     try { r = await fetch(`${ORIGIN}/img/${segs[1]}`, { cf: { cacheTtl: 86400, cacheEverything: true } }); }
     catch (e) { return text('not found', 404); }
-    if (!r.ok) return text('not found', 404);
+    // 看板对不存在的图也回 200（带一段 JSON 报错），所以要看类型
+    if (!r.ok || !(r.headers.get('content-type') || '').startsWith('image/')) return text('not found', 404);
     return new Response(r.body, { headers: { 'content-type': r.headers.get('content-type') || 'application/octet-stream', 'cache-control': 'public, max-age=86400' } });
   }
   return text('not found', 404);
