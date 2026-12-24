@@ -24,3 +24,7 @@
 # shelf pages use voicedrop.cn-style absolute /books/ links; make them work here too
 /books /voicedrop/books/ 301
 /books/* /voicedrop/books/:splat 301
+
+# Fatuus 买菜记（页面在 fatuus 看板上，cg 机器）
+/fatuus https://fatuus.jianshuo.dev/caicai 302
+/fatuus/ https://fatuus.jianshuo.dev/caicai 302
