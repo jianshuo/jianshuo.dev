@@ -56,13 +56,20 @@ td,th{border-bottom:1px solid var(--line);padding:9px 8px;text-align:left;vertic
 <ol class="steps">
   <li><strong>登入開發者後台。</strong>打開 <a href="https://open.futunn.com/dashboard">https://open.futunn.com/dashboard</a>，用你的富途牛牛帳號登入（和 App 同一個帳號）。第一次進入可能要同意 OpenAPI 使用條款。</li>
   <li><strong>新建 AppKey。</strong>「控制台」→「AppKey 管理」→「新建」。名稱隨意，例如 <code>my-api</code>。簽名演算法選 <strong>Ed25519</strong>。</li>
-  <li><strong>IP 白名單只填這一個：</strong><code>139.180.201.207</code><br>這是我伺服器的固定 IP。<strong>這一步最重要</strong>：設了白名單，就算私鑰檔被別人拿到，從別的機器也用不了。</li>
+  <li><strong>IP 白名單填這三個：</strong>
+    <table>
+      <tr><th>IP</th><th>用途</th></tr>
+      <tr><td><code>139.180.201.207</code></td><td>主要伺服器（一定要填）</td></tr>
+      <tr><td><code>149.28.16.135</code></td><td>備用伺服器</td></tr>
+      <tr><td><code>182.250.160.17</code></td><td>我家裡的電腦</td></tr>
+    </table>
+    <p><strong>這一步最重要</strong>：設了白名單，就算私鑰檔被別人拿到，從這三個 IP 以外的機器都用不了。如果後台一次只能填一個，就只填第一個。</p></li>
   <li><strong>勾選權限與帳戶。</strong>
     <table>
       <tr><th>權限</th><th>勾不勾</th><th>作用</th></tr>
       <tr><td>行情查詢</td><td>勾</td><td>報價、K 線</td></tr>
       <tr><td>交易查詢</td><td>勾</td><td>資金、持倉、訂單、成交</td></tr>
-      <tr><td>交易執行</td><td>依你的意願</td><td>下單、改單、撤單。<strong>只想給我看、不想讓我下單，就不要勾。</strong></td></tr>
+      <tr><td>交易執行</td><td><strong>勾</strong></td><td>下單、改單、撤單</td></tr>
     </table>
     <p>帳戶<strong>只勾你要給我用的那一個</strong>，其他帳戶不要勾。</p>
   </li>
@@ -70,7 +77,7 @@ td,th{border-bottom:1px solid var(--line);padding:9px 8px;text-align:left;vertic
   <li><strong>把兩樣東西傳給我</strong>（LINE、微信都可以）：
     <ul><li><strong>私鑰檔</strong>：用「傳送檔案」把整個檔案傳過去，不要打開來複製文字。</li>
     <li><strong>AppKey ID</strong>：後台顯示的一串 32 位英數字。</li></ul>
-    順便告訴我：簽名演算法是 Ed25519、你有沒有勾「交易執行」、勾的是哪個帳戶。</li>
+    順便告訴我：簽名演算法是 Ed25519、勾的是哪個帳戶。</li>
   <li><strong>我回覆「設定成功」後，刪掉痕跡。</strong>在聊天裡把那個私鑰檔「收回 / 刪除」，再刪掉電腦上的私鑰檔並清空垃圾桶。萬一要重來，後台可以重新產生。</li>
 </ol>
 
@@ -79,7 +86,7 @@ td,th{border-bottom:1px solid var(--line);padding:9px 8px;text-align:left;vertic
 <h2>授權之後會怎樣</h2>
 <ul>
   <li><strong>不會過期。</strong>除非你刪除 AppKey，否則一直有效。</li>
-  <li><strong>只有我的伺服器能用。</strong>綁定 IP <code>139.180.201.207</code>，私鑰也只存在那台伺服器上。</li>
+  <li><strong>只有白名單裡的機器能用。</strong>綁定上面三個 IP，其他地方拿到私鑰也沒用。</li>
   <li><strong>我無法提款或轉帳。</strong>API 只有行情與交易功能，資金出入仍然只能由你本人在 App 裡操作。</li>
   <li><strong>每筆交易你都看得到。</strong>所有 API 下的單都會出現在你的富途 App 訂單紀錄裡。</li>
 </ul>
@@ -88,8 +95,7 @@ td,th{border-bottom:1px solid var(--line);padding:9px 8px;text-align:left;vertic
 <p>回到 <a href="https://open.futunn.com/dashboard">open.futunn.com/dashboard</a> →「AppKey 管理」，刪除那個 AppKey，立即失效，不需要通知任何人。</p>
 
 <h2>常見問題</h2>
-<p><strong>私鑰檔在聊天裡傳安全嗎？</strong>因為 AppKey 綁定了 IP <code>139.180.201.207</code>，別人就算拿到檔案也無法從其他機器使用。傳完、確認設定成功後刪掉聊天紀錄裡的檔案即可。真的不放心，隨時去後台刪掉 AppKey 就全部失效。</p>
-<p><strong>只想給我看持倉、不想讓我交易？</strong>第 4 步不勾「交易執行」。以後想開放再進後台修改。</p>
+<p><strong>私鑰檔在聊天裡傳安全嗎？</strong>因為 AppKey 綁定了 IP 白名單，別人就算拿到檔案也無法從其他機器使用。傳完、確認設定成功後刪掉聊天紀錄裡的檔案即可。真的不放心，隨時去後台刪掉 AppKey 就全部失效。</p>
 <p class="small">文件依據：富途 OpenAPI 官方文件 open.futunn.com（Getting Started → Legacy API Key）。</p>
 </main>
 </body>
