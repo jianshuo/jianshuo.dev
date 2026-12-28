@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex,nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>富途 AppKey 授權步驟</title>
+<meta name="claude:search" content="一份繁體中文操作說明，教富途帳戶持有人在 open.futunn.com 後台建立 AppKey、設定 IP 白名單與權限、下載私鑰檔並傳給對方。黑字白底的備忘錄樣式，含步驟與撤銷方法。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#16171a);--ink:light-dark(#16171a,#ececee);--soft:light-dark(#5b5f66,#a4a8b0);--line:light-dark(#e3e4e7,#2c2e33);--box:light-dark(#f4f5f7,#1f2125);--acc:#ff4f00;--warn:light-dark(#fff4ec,#2a1d14);--ok:light-dark(#e9f7ef,#15261c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.7 "Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;overflow-x:clip}
+main{max-width:760px;margin:0 auto;padding:40px 18px 80px}
+h1{font-size:clamp(30px,6vw,44px);line-height:1.15;margin:0 0 14px}
+h2{font-size:21px;margin:44px 0 10px;padding-top:18px;border-top:1px solid var(--line)}
+p,li{max-width:68ch}
+.lead{font-size:18px;color:var(--soft);margin:0 0 26px}
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin:24px 0}
+.sum div{background:var(--box);border-radius:10px;padding:14px 16px}
+.sum b{display:block;font-size:15px}.sum span{font-size:14px;color:var(--soft)}
+ol.steps{padding-left:0;list-style:none;counter-reset:s}
+ol.steps>li{counter-increment:s;position:relative;padding-left:44px;margin:0 0 22px}
+ol.steps>li::before{content:counter(s);position:absolute;left:0;top:1px;width:30px;height:30px;border-radius:50%;background:var(--acc);color:#fff;font-weight:700;display:grid;place-items:center;font-size:15px}
+code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em;background:var(--box);padding:1px 6px;border-radius:5px;overflow-wrap:anywhere}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 18px;border-radius:8px;border:0;background:var(--ink);color:var(--bg);cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.warn{background:var(--warn);border-left:4px solid var(--acc);border-radius:6px;padding:12px 16px;margin:18px 0}
+table{border-collapse:collapse;width:100%;font-size:15px}
+td,th{border-bottom:1px solid var(--line);padding:9px 8px;text-align:left;vertical-align:top}th{font-weight:700}
+.small{font-size:13.5px;color:var(--soft)}
+</style>
+</head>
+<body>
+<main>
+<h1>把富途 API 授權給我：建一個 AppKey，把私鑰檔傳給我</h1>
+<p class="lead">你在富途開發者後台建立一個 AppKey、綁定我的伺服器 IP、下載私鑰檔，再把<strong>私鑰檔和 AppKey ID</strong> 傳給我就完成了。因為綁了 IP 白名單，這把私鑰只有在我的伺服器上才能用。你隨時可以一鍵撤銷。</p>
+
+<div class="sum">
+  <div><b>你要做的</b><span>建立 AppKey、設白名單、勾權限、下載私鑰檔</span></div>
+  <div><b>你要傳給我的</b><span>私鑰檔 ＋ AppKey ID</span></div>
+  <div><b>永遠不要傳的</b><span>富途登入密碼、交易密碼、簡訊驗證碼</span></div>
+</div>
+
+<h2>開始前確認</h2>
+<ul>
+  <li>你有一個已開戶的<strong>富途牛牛（Futu）</strong>帳戶，能在 App 裡正常交易美股。</li>
+  <li>用電腦操作最方便（要下載一個檔案再傳出去）。</li>
+  <li>如果你用的是 <strong>moomoo</strong> 而不是富途牛牛，先告訴我：後台網址可能不同。</li>
+</ul>
+
+<h2>操作步驟</h2>
+<ol class="steps">
+  <li><strong>登入開發者後台。</strong>打開 <a href="https://open.futunn.com/dashboard">https://open.futunn.com/dashboard</a>，用你的富途牛牛帳號登入（和 App 同一個帳號）。第一次進入可能要同意 OpenAPI 使用條款。</li>
+  <li><strong>新建 AppKey。</strong>「控制台」→「AppKey 管理」→「新建」。名稱隨意，例如 <code>my-api</code>。簽名演算法選 <strong>Ed25519</strong>。</li>
+  <li><strong>IP 白名單只填這一個：</strong><code>139.180.201.207</code><br>這是我伺服器的固定 IP。<strong>這一步最重要</strong>：設了白名單，就算私鑰檔被別人拿到，從別的機器也用不了。</li>
+  <li><strong>勾選權限與帳戶。</strong>
+    <table>
+      <tr><th>權限</th><th>勾不勾</th><th>作用</th></tr>
+      <tr><td>行情查詢</td><td>勾</td><td>報價、K 線</td></tr>
+      <tr><td>交易查詢</td><td>勾</td><td>資金、持倉、訂單、成交</td></tr>
+      <tr><td>交易執行</td><td>依你的意願</td><td>下單、改單、撤單。<strong>只想給我看、不想讓我下單，就不要勾。</strong></td></tr>
+    </table>
+    <p>帳戶<strong>只勾你要給我用的那一個</strong>，其他帳戶不要勾。</p>
+  </li>
+  <li><strong>建立並下載私鑰檔。</strong>後台會讓你下載一個私鑰檔（通常是 <code>.pem</code> 結尾），存到電腦上。</li>
+  <li><strong>把兩樣東西傳給我</strong>（LINE、微信都可以）：
+    <ul><li><strong>私鑰檔</strong>：用「傳送檔案」把整個檔案傳過去，不要打開來複製文字。</li>
+    <li><strong>AppKey ID</strong>：後台顯示的一串 32 位英數字。</li></ul>
+    順便告訴我：簽名演算法是 Ed25519、你有沒有勾「交易執行」、勾的是哪個帳戶。</li>
+  <li><strong>我回覆「設定成功」後，刪掉痕跡。</strong>在聊天裡把那個私鑰檔「收回 / 刪除」，再刪掉電腦上的私鑰檔並清空垃圾桶。萬一要重來，後台可以重新產生。</li>
+</ol>
+
+<div class="warn"><strong>過程中如果富途要你輸入交易密碼或簡訊驗證碼</strong>，只在富途官方網頁或 App 裡輸入，<strong>絕對不要</strong>傳給我或任何人。我不需要這些。</div>
+
+<h2>授權之後會怎樣</h2>
+<ul>
+  <li><strong>不會過期。</strong>除非你刪除 AppKey，否則一直有效。</li>
+  <li><strong>只有我的伺服器能用。</strong>綁定 IP <code>139.180.201.207</code>，私鑰也只存在那台伺服器上。</li>
+  <li><strong>我無法提款或轉帳。</strong>API 只有行情與交易功能，資金出入仍然只能由你本人在 App 裡操作。</li>
+  <li><strong>每筆交易你都看得到。</strong>所有 API 下的單都會出現在你的富途 App 訂單紀錄裡。</li>
+</ul>
+
+<h2>隨時撤銷</h2>
+<p>回到 <a href="https://open.futunn.com/dashboard">open.futunn.com/dashboard</a> →「AppKey 管理」，刪除那個 AppKey，立即失效，不需要通知任何人。</p>
+
+<h2>常見問題</h2>
+<p><strong>私鑰檔在聊天裡傳安全嗎？</strong>因為 AppKey 綁定了 IP <code>139.180.201.207</code>，別人就算拿到檔案也無法從其他機器使用。傳完、確認設定成功後刪掉聊天紀錄裡的檔案即可。真的不放心，隨時去後台刪掉 AppKey 就全部失效。</p>
+<p><strong>只想給我看持倉、不想讓我交易？</strong>第 4 步不勾「交易執行」。以後想開放再進後台修改。</p>
+<p class="small">文件依據：富途 OpenAPI 官方文件 open.futunn.com（Getting Started → Legacy API Key）。</p>
+</main>
+</body>
+</html>
